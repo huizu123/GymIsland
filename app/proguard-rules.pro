@@ -1,0 +1,1 @@
+# Keep GymIsland classes intact

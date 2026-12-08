@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path
+        android:fillColor="#11151C"
+        android:pathData="M24,0h60c13.25,0 24,10.75 24,24v60c0,13.25 -10.75,24 -24,24H24C10.75,108 0,97.25 0,84V24C0,10.75 10.75,0 24,0z" />
+    <!-- Capsule outline -->
+    <path
+        android:fillColor="#000000"
+        android:strokeColor="#B8FF3C"
+        android:strokeWidth="3.5"
+        android:pathData="M30,22h48c7.73,0 14,6.27 14,14s-6.27,14 -14,14H30c-7.73,0 -14,-6.27 -14,-14s6.27,-14 14,-14z" />
+    <!-- Neon dot inside capsule -->
+    <path
+        android:fillColor="#B8FF3C"
+        android:pathData="M34,36m-5,0a5,5 0,1 1,10 0a5,5 0,1 1,-10 0" />
+    <!-- Dumbbell icon below -->
+    <path
+        android:fillColor="#E8EDF5"
+        android:pathData="M36,70h36v6H36zM26,61h8v24h-8zM74,61h8v24h-8zM20,65h5v16h-5zM83,65h5v16h-5z" />
+</vector>
