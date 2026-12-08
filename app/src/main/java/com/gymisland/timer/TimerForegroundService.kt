@@ -27,6 +27,7 @@ class TimerForegroundService : Service() {
         const val ACTION_NEXT_SET = "com.gymisland.timer.NEXT_SET"
         const val ACTION_ALARM_FIRED = "com.gymisland.timer.ALARM_FIRED"
         const val ACTION_REFRESH_UI = "com.gymisland.timer.REFRESH_UI"
+        const val ACTION_RESET_EDGE_POS = "com.gymisland.timer.RESET_EDGE_POS"
         const val ACTION_STOP = "com.gymisland.timer.STOP"
 
         const val EXTRA_DELTA_SEC = "delta_sec"
@@ -47,16 +48,13 @@ class TimerForegroundService : Service() {
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private var tickerJob: Job? = null
-    private lateinit var overlay: DynamicIslandOverlay
+    private lateinit var overlay: EdgeDockOverlay
 
     override fun onCreate() {
         super.onCreate()
         WorkoutStore.init(this)
-        overlay = DynamicIslandOverlay(
+        overlay = EdgeDockOverlay(
             context = this,
-            onStartRest = { handleStartRest(null) },
-            onAddSeconds = { delta -> handleAdjustSeconds(delta) },
-            onNextSet = { handleNextSet() },
             onOpenApp = { openMainActivity() }
         )
     }
@@ -99,6 +97,12 @@ class TimerForegroundService : Service() {
                 }
             }
 
+            ACTION_RESET_EDGE_POS -> {
+                val s = WorkoutStore.state.value.settings
+                overlay.resetPosition(s.edgeDockRight, s.edgeDockYFraction)
+                syncUiAndNotification()
+            }
+
             ACTION_REFRESH_UI -> {
                 syncUiAndNotification()
             }
@@ -122,7 +126,7 @@ class TimerForegroundService : Service() {
     }
 
     private fun handleStartRest(customSec: Int?) {
-        WorkoutStore.startRest(customSec)
+        WorkoutStore.completeCurrentSetAndRest(customSec)
         val state = WorkoutStore.state.value
         scheduleExactAlarm(state.targetEndRealtimeMs)
         startTicker()
@@ -179,8 +183,8 @@ class TimerForegroundService : Service() {
         val state = WorkoutStore.state.value
         AlertFeedback.triggerRestComplete(
             context = this,
-            playSound = state.soundEnabled,
-            vibrate = state.vibrateEnabled
+            playSound = state.settings.soundEnabled,
+            vibrate = state.settings.vibrateEnabled
         )
         syncUiAndNotification()
     }

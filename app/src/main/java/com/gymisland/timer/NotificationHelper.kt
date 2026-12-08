@@ -19,10 +19,10 @@ object NotificationHelper {
         val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         val channel = NotificationChannel(
             CHANNEL_ID,
-            "健身组间歇实况计时",
+            "训练组间歇计时",
             NotificationManager.IMPORTANCE_HIGH
         ).apply {
-            description = "用于后台保活、状态栏实时倒计时与 Android 实况通知"
+            description = "用于后台保活、状态栏实时倒计时与实况通知"
             setSound(null, null)
             enableVibration(false)
             lockscreenVisibility = Notification.VISIBILITY_PUBLIC
@@ -47,7 +47,7 @@ object NotificationHelper {
         val stopIntent = servicePendingIntent(context, TimerForegroundService.ACTION_STOP, 3)
 
         val ex = state.currentExercise
-        val exName = ex?.name ?: "健身训练"
+        val exName = ex?.name ?: "力量训练"
         val setText = if (ex != null) "第 ${state.currentSet}/${ex.totalSets} 组" else ""
 
         val title: String
@@ -57,28 +57,27 @@ object NotificationHelper {
         when (state.phase) {
             TimerPhase.RESTING -> {
                 val timeStr = formatCountdown(state.remainingMs)
-                title = "组间休息 · $timeStr"
-                content = "$exName（$setText）结束后继续下一组"
+                title = "休息中 · $timeStr"
+                content = "$exName（$setText）"
                 shortChip = timeStr
             }
             TimerPhase.ALERTING -> {
-                title = "休息结束！开始下一组"
-                content = "$exName · 准备进行下一组"
-                shortChip = "开始!"
+                title = "休息结束"
+                content = "$exName · 准备下一组"
+                shortChip = "开始"
             }
             TimerPhase.WORKING -> {
-                title = "训练中 · $exName"
-                content = "$setText · 做完点击胶囊开始休息"
-                shortChip = "${state.currentSet}/${ex?.totalSets ?: 4}组"
+                title = exName
+                content = "$setText · 训练中"
+                shortChip = "${state.currentSet}/${ex?.totalSets ?: 4}"
             }
             TimerPhase.IDLE -> {
-                title = "健身灵动岛已就绪"
-                content = "点击进入应用开始记录组间歇"
+                title = "训练计时已就绪"
+                content = "点击进入应用"
                 shortChip = "就绪"
             }
         }
 
-        // Android 16 / 17 (API 36+) 原生 Live Updates 实况通知
         if (Build.VERSION.SDK_INT >= 36) {
             val noIcon: Icon? = null
             val builder = Notification.Builder(context, CHANNEL_ID)
@@ -99,26 +98,24 @@ object NotificationHelper {
                     .setUsesChronometer(true)
                     .setChronometerCountDown(true)
 
-                val progressPercent = (state.progressFraction * 100).toInt().coerceIn(0, 100)
+                val progressPercent = (state.restProgressFraction * 100).toInt().coerceIn(0, 100)
                 val progressStyle = Notification.ProgressStyle()
                     .setProgress(progressPercent)
                     .setProgressSegments(listOf(Notification.ProgressStyle.Segment(100)))
                 builder.setStyle(progressStyle)
-                builder.addAction(Notification.Action.Builder(noIcon, "+15秒", add15Intent).build())
-                builder.addAction(Notification.Action.Builder(noIcon, "下一组", nextSetIntent).build())
+                builder.addAction(Notification.Action.Builder(noIcon, "+15s", add15Intent).build())
+                builder.addAction(Notification.Action.Builder(noIcon, "下组", nextSetIntent).build())
             } else {
-                builder.addAction(Notification.Action.Builder(noIcon, "下一组", nextSetIntent).build())
-                builder.addAction(Notification.Action.Builder(noIcon, "结束训练", stopIntent).build())
+                builder.addAction(Notification.Action.Builder(noIcon, "下组", nextSetIntent).build())
+                builder.addAction(Notification.Action.Builder(noIcon, "结束", stopIntent).build())
             }
 
-            // 请求系统提升为 Live Update 状态栏实况胶囊
             builder.addExtras(Bundle().apply {
                 putBoolean("android.requestPromotedOngoing", true)
             })
             return builder.build()
         }
 
-        // Android 10–15 兼容前台通知
         val compat = NotificationCompat.Builder(context, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_timer_notify)
             .setContentTitle(title)
@@ -134,11 +131,11 @@ object NotificationHelper {
                 .setShowWhen(true)
                 .setUsesChronometer(true)
                 .setChronometerCountDown(true)
-                .addAction(0, "+15秒", add15Intent)
-                .addAction(0, "下一组", nextSetIntent)
+                .addAction(0, "+15s", add15Intent)
+                .addAction(0, "下组", nextSetIntent)
         } else {
-            compat.addAction(0, "下一组", nextSetIntent)
-                .addAction(0, "结束训练", stopIntent)
+            compat.addAction(0, "下组", nextSetIntent)
+                .addAction(0, "结束", stopIntent)
         }
 
         return compat.build()
