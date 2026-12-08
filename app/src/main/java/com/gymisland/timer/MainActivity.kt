@@ -129,9 +129,24 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onStart() {
+        super.onStart()
+        // 打开程序本体时，灵动岛平滑消失
+        WorkoutStore.setAppForeground(true)
+        if (WorkoutStore.state.value.phase != TimerPhase.IDLE) {
+            TimerForegroundService.sendAction(this, TimerForegroundService.ACTION_REFRESH_UI)
+        }
+    }
+
     override fun onResume() {
         super.onResume()
         permissionRefreshTick++
+    }
+
+    override fun onStop() {
+        super.onStop()
+        // 最小化/切屏去刷 B站、抖音时，灵动岛 Q 弹出现
+        WorkoutStore.setAppForeground(false)
         if (WorkoutStore.state.value.phase != TimerPhase.IDLE) {
             TimerForegroundService.sendAction(this, TimerForegroundService.ACTION_REFRESH_UI)
         }
@@ -214,7 +229,7 @@ private fun GymIslandScreen(
                         fontWeight = FontWeight.Bold
                     )
                     Text(
-                        text = "切屏刷 B站 / 抖音也能置顶看组间歇",
+                        text = "切屏刷 B站 / 抖音自动弹出顶部灵动岛",
                         color = TextSecondary,
                         fontSize = 13.sp
                     )
@@ -519,7 +534,6 @@ private fun ActiveTimerCard(
 
             Spacer(Modifier.height(20.dp))
 
-            // 主操作按钮组
             when (state.phase) {
                 TimerPhase.IDLE -> {
                     Button(
@@ -532,7 +546,7 @@ private fun ActiveTimerCard(
                     ) {
                         Icon(Icons.Default.PlayArrow, contentDescription = null)
                         Spacer(Modifier.width(6.dp))
-                        Text("开始训练（启动顶部灵动岛）", fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                        Text("开始训练（切后台自动显示灵动岛）", fontSize = 15.sp, fontWeight = FontWeight.Bold)
                     }
                 }
 
@@ -555,7 +569,7 @@ private fun ActiveTimerCard(
                     ) {
                         Icon(Icons.Default.Stop, contentDescription = null, tint = TextSecondary, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(4.dp))
-                        Text("结束训练并收起灵动岛", color = TextSecondary)
+                        Text("结束训练并关闭灵动岛", color = TextSecondary)
                     }
                 }
 
@@ -637,8 +651,8 @@ private fun IslandSettingsCard(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Column(modifier = Modifier.weight(1f)) {
-                    Text("顶部灵动岛悬浮胶囊", color = TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.Medium)
-                    Text("切到 B站/抖音 依然置顶，到点自动变大提醒", color = TextSecondary, fontSize = 12.sp)
+                    Text("切后台显示顶部灵动岛", color = TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                    Text("最小化时弹出，轻点展开再点回主页，点外部收起", color = TextSecondary, fontSize = 12.sp)
                 }
                 Switch(
                     checked = state.islandEnabled,
@@ -652,7 +666,7 @@ private fun IslandSettingsCard(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Text("顶部挖孔纵向微调", color = TextSecondary, fontSize = 12.sp)
+                    Text("顶部位置微调（0 dp 紧贴状态栏）", color = TextSecondary, fontSize = 12.sp)
                     Text("${state.islandOffsetYDp} dp", color = NeonLime, fontSize = 12.sp, fontFamily = FontFamily.Monospace)
                 }
                 Slider(

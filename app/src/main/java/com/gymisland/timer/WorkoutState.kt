@@ -35,7 +35,8 @@ data class WorkoutState(
     val islandEnabled: Boolean = true,
     val islandOffsetYDp: Int = 6,
     val soundEnabled: Boolean = true,
-    val vibrateEnabled: Boolean = true
+    val vibrateEnabled: Boolean = true,
+    val isAppInForeground: Boolean = false
 ) {
     val currentExercise: ExerciseItem?
         get() = exercises.getOrNull(currentExerciseIndex)
@@ -97,7 +98,8 @@ object WorkoutStore {
                 remainingMs = firstRest * 1000L,
                 islandOffsetYDp = offsetY,
                 soundEnabled = sound,
-                vibrateEnabled = vibrate
+                vibrateEnabled = vibrate,
+                isAppInForeground = _state.value.isAppInForeground
             )
             initialized = true
         }
@@ -145,6 +147,10 @@ object WorkoutStore {
         } catch (_: Exception) {
             null
         }
+    }
+
+    fun setAppForeground(inForeground: Boolean) {
+        _state.update { it.copy(isAppInForeground = inForeground) }
     }
 
     fun selectExercise(index: Int) {
@@ -278,7 +284,7 @@ object WorkoutStore {
                     targetEndRealtimeMs = 0L
                 )
             }
-            true // Just finished!
+            true
         } else {
             _state.update { it.copy(remainingMs = remaining) }
             false
