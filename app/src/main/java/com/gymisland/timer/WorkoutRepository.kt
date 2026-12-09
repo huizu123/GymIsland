@@ -17,6 +17,7 @@ object WorkoutStore {
     private const val KEY_PLANS = "day_plans_json"
     private const val KEY_LOGS = "workout_logs_json"
     private const val KEY_SETTINGS = "app_settings_json"
+    private const val KEY_TEMPLATES = "custom_templates_json"
 
     private val _state = MutableStateFlow(WorkoutState())
     val state: StateFlow<WorkoutState> = _state.asStateFlow()
@@ -36,6 +37,7 @@ object WorkoutStore {
             val settings = parseSettings(prefs.getString(KEY_SETTINGS, null))
             val plans = parseDayPlans(prefs.getString(KEY_PLANS, null))
             val logs = parseLogs(prefs.getString(KEY_LOGS, null))
+            val templates = parseTemplates(prefs.getString(KEY_TEMPLATES, null)) ?: defaultWorkoutTemplates()
 
             val savedDate = prefs.getString(KEY_TODAY_DATE, null)
             val todayExercises = if (savedDate == today) {
@@ -47,19 +49,23 @@ object WorkoutStore {
                     ?: defaultTodayExercises()
             }
 
-            val firstRest = todayExercises.firstOrNull()?.restSeconds ?: 90
+            val allDone = todayExercises.isNotEmpty() && todayExercises.all { it.isDone }
+            val firstUndoneIdx = todayExercises.indexOfFirst { !it.isDone }.coerceAtLeast(0)
+            val firstEx = todayExercises.getOrNull(firstUndoneIdx)
+
             _state.value = WorkoutState(
                 todayKey = today,
                 exercises = todayExercises,
-                currentExerciseIndex = 0,
-                currentSet = (todayExercises.firstOrNull()?.completedSets ?: 0).coerceAtLeast(0) + 1,
-                phase = TimerPhase.IDLE,
-                restDurationSec = firstRest,
-                remainingMs = firstRest * 1000L,
+                currentExerciseIndex = firstUndoneIdx,
+                currentSet = ((firstEx?.completedSets ?: 0) + 1).coerceIn(1, firstEx?.totalSets ?: 4),
+                phase = if (allDone) TimerPhase.COMPLETED else TimerPhase.IDLE,
+                restDurationSec = firstEx?.restSeconds ?: 90,
+                remainingMs = (firstEx?.restSeconds ?: 90) * 1000L,
                 isAppInForeground = _state.value.isAppInForeground,
                 settings = settings,
                 dayPlans = plans,
-                workoutLogs = logs
+                workoutLogs = logs,
+                templates = templates
             )
             initialized = true
         }
@@ -74,6 +80,7 @@ object WorkoutStore {
             .putString(KEY_PLANS, serializeDayPlans(s.dayPlans))
             .putString(KEY_LOGS, serializeLogs(s.workoutLogs))
             .putString(KEY_SETTINGS, serializeSettings(s.settings))
+            .putString(KEY_TEMPLATES, serializeTemplates(s.templates))
             .apply()
     }
 
@@ -104,10 +111,15 @@ object WorkoutStore {
         _state.update { s ->
             val target = s.exercises.getOrNull(index) ?: return@update s
             val nextSet = (target.completedSets + 1).coerceIn(1, target.totalSets)
+            val newPhase = when {
+                s.phase == TimerPhase.COMPLETED -> TimerPhase.IDLE
+                s.phase == TimerPhase.IDLE -> TimerPhase.IDLE
+                else -> TimerPhase.WORKING
+            }
             s.copy(
                 currentExerciseIndex = index,
                 currentSet = nextSet,
-                phase = if (s.phase == TimerPhase.IDLE) TimerPhase.IDLE else TimerPhase.WORKING,
+                phase = newPhase,
                 restDurationSec = target.restSeconds,
                 remainingMs = target.restSeconds * 1000L,
                 targetEndRealtimeMs = 0L
@@ -124,7 +136,18 @@ object WorkoutStore {
             totalSets = totalSets.coerceIn(1, 20),
             restSeconds = restSeconds.coerceIn(10, 600)
         )
-        _state.update { s -> s.copy(exercises = s.exercises + newItem) }
+        _state.update { s ->
+            val updated = s.exercises + newItem
+            val wasCompleted = s.phase == TimerPhase.COMPLETED
+            s.copy(
+                exercises = updated,
+                currentExerciseIndex = if (wasCompleted) updated.lastIndex else s.currentExerciseIndex,
+                currentSet = if (wasCompleted) 1 else s.currentSet,
+                phase = if (wasCompleted) TimerPhase.IDLE else s.phase,
+                restDurationSec = if (wasCompleted) newItem.restSeconds else s.restDurationSec,
+                remainingMs = if (wasCompleted) newItem.restSeconds * 1000L else s.remainingMs
+            )
+        }
         persist()
     }
 
@@ -134,11 +157,30 @@ object WorkoutStore {
             val updated = s.exercises.filterNot { it.id == id }
             val newIndex = s.currentExerciseIndex.coerceIn(0, updated.lastIndex)
             val ex = updated[newIndex]
+            val allDone = updated.all { it.isDone }
             s.copy(
                 exercises = updated,
                 currentExerciseIndex = newIndex,
                 currentSet = (ex.completedSets + 1).coerceIn(1, ex.totalSets),
-                restDurationSec = ex.restSeconds
+                restDurationSec = ex.restSeconds,
+                phase = if (allDone) TimerPhase.COMPLETED else s.phase
+            )
+        }
+        persist()
+    }
+
+    fun resetTodayWorkout() {
+        _state.update { s ->
+            val resetList = s.exercises.map { it.copy(completedSets = 0) }
+            val firstRest = resetList.firstOrNull()?.restSeconds ?: 90
+            s.copy(
+                exercises = resetList,
+                currentExerciseIndex = 0,
+                currentSet = 1,
+                phase = TimerPhase.IDLE,
+                restDurationSec = firstRest,
+                remainingMs = firstRest * 1000L,
+                targetEndRealtimeMs = 0L
             )
         }
         persist()
@@ -146,9 +188,18 @@ object WorkoutStore {
 
     fun startWorkout() {
         _state.update { s ->
-            val ex = s.currentExercise ?: return@update s
+            val targetIdx = if (s.currentExercise?.isDone == true) {
+                s.exercises.indexOfFirst { !it.isDone }
+            } else {
+                s.currentExerciseIndex
+            }
+            if (targetIdx < 0) {
+                return@update s.copy(phase = TimerPhase.COMPLETED, targetEndRealtimeMs = 0L)
+            }
+            val ex = s.exercises[targetIdx]
             val nextSet = (ex.completedSets + 1).coerceIn(1, ex.totalSets)
             s.copy(
+                currentExerciseIndex = targetIdx,
                 currentSet = nextSet,
                 phase = TimerPhase.WORKING,
                 restDurationSec = ex.restSeconds,
@@ -159,10 +210,12 @@ object WorkoutStore {
     }
 
     /**
-     * 完成当前组 -> 记入当日负荷日志 -> 启动组间歇倒计时
+     * 完成当前组 -> 记入当日负荷日志 -> 若全部动作均完成则直接进入 COMPLETED，否则进入组间歇倒计时
+     * 返回 true 表示全部训练圆满结束
      */
-    fun completeCurrentSetAndRest(customSeconds: Int? = null) {
+    fun completeCurrentSetAndRest(customSeconds: Int? = null): Boolean {
         val now = SystemClock.elapsedRealtime()
+        var finishedAll = false
         _state.update { s ->
             val ex = s.currentExercise ?: return@update s
             val newCompleted = (ex.completedSets + 1).coerceAtMost(ex.totalSets)
@@ -194,19 +247,33 @@ object WorkoutStore {
                 put(today, existingTodayLogs)
             }
 
-            val sec = (customSeconds ?: ex.restSeconds).coerceIn(5, 600)
-            val durationMs = sec * 1000L
-            s.copy(
-                todayKey = today,
-                exercises = updatedExercises,
-                workoutLogs = updatedLogs,
-                phase = TimerPhase.RESTING,
-                restDurationSec = sec,
-                remainingMs = durationMs,
-                targetEndRealtimeMs = now + durationMs
-            )
+            val allDoneNow = updatedExercises.all { it.isDone }
+            if (allDoneNow) {
+                finishedAll = true
+                s.copy(
+                    todayKey = today,
+                    exercises = updatedExercises,
+                    workoutLogs = updatedLogs,
+                    phase = TimerPhase.COMPLETED,
+                    remainingMs = 0L,
+                    targetEndRealtimeMs = 0L
+                )
+            } else {
+                val sec = (customSeconds ?: ex.restSeconds).coerceIn(5, 600)
+                val durationMs = sec * 1000L
+                s.copy(
+                    todayKey = today,
+                    exercises = updatedExercises,
+                    workoutLogs = updatedLogs,
+                    phase = TimerPhase.RESTING,
+                    restDurationSec = sec,
+                    remainingMs = durationMs,
+                    targetEndRealtimeMs = now + durationMs
+                )
+            }
         }
         persist()
+        return finishedAll
     }
 
     fun adjustRestSeconds(deltaSec: Int) {
@@ -270,7 +337,12 @@ object WorkoutStore {
         return true
     }
 
-    fun beginNextSet() {
+    /**
+     * 开始下一组；如果所有动作已完成则进入 COMPLETED，不再无限循环
+     * 返回 true 表示进入 COMPLETED
+     */
+    fun beginNextSet(): Boolean {
+        var isCompleted = false
         _state.update { s ->
             val ex = s.currentExercise ?: return@update s
             if (ex.completedSets < ex.totalSets) {
@@ -282,34 +354,83 @@ object WorkoutStore {
                     targetEndRealtimeMs = 0L
                 )
             } else {
-                // 当前动作已完成，自动跳到下一个未完成动作
                 val nextIndex = s.exercises.indexOfFirst { !it.isDone }
-                    .takeIf { it >= 0 }
-                    ?: ((s.currentExerciseIndex + 1) % s.exercises.size)
-                val nextEx = s.exercises[nextIndex]
-                s.copy(
-                    currentExerciseIndex = nextIndex,
-                    currentSet = (nextEx.completedSets + 1).coerceIn(1, nextEx.totalSets),
-                    phase = TimerPhase.WORKING,
-                    restDurationSec = nextEx.restSeconds,
-                    remainingMs = nextEx.restSeconds * 1000L,
-                    targetEndRealtimeMs = 0L
-                )
+                if (nextIndex < 0) {
+                    isCompleted = true
+                    s.copy(
+                        phase = TimerPhase.COMPLETED,
+                        remainingMs = 0L,
+                        targetEndRealtimeMs = 0L
+                    )
+                } else {
+                    val nextEx = s.exercises[nextIndex]
+                    s.copy(
+                        currentExerciseIndex = nextIndex,
+                        currentSet = (nextEx.completedSets + 1).coerceIn(1, nextEx.totalSets),
+                        phase = TimerPhase.WORKING,
+                        restDurationSec = nextEx.restSeconds,
+                        remainingMs = nextEx.restSeconds * 1000L,
+                        targetEndRealtimeMs = 0L
+                    )
+                }
             }
         }
         persist()
+        return isCompleted
     }
 
     fun stopWorkout() {
         _state.update { s ->
             val ex = s.currentExercise
             val rest = ex?.restSeconds ?: 90
+            val allDone = s.exercises.isNotEmpty() && s.exercises.all { it.isDone }
             s.copy(
-                phase = TimerPhase.IDLE,
+                phase = if (allDone) TimerPhase.COMPLETED else TimerPhase.IDLE,
                 restDurationSec = rest,
                 remainingMs = rest * 1000L,
                 targetEndRealtimeMs = 0L
             )
+        }
+        persist()
+    }
+
+    // === 负荷日志编辑（修正点错 / 删除 / 补录） ===
+    fun updateLogEntrySets(dateKey: String, index: Int, newSets: Int) {
+        _state.update { s ->
+            val list = s.workoutLogs[dateKey].orEmpty().toMutableList()
+            if (index !in list.indices) return@update s
+            if (newSets <= 0) {
+                list.removeAt(index)
+            } else {
+                list[index] = list[index].copy(completedSets = newSets.coerceIn(1, 50))
+            }
+            val updatedLogs = s.workoutLogs.toMutableMap().apply {
+                if (list.isEmpty()) remove(dateKey) else put(dateKey, list)
+            }
+            s.copy(workoutLogs = updatedLogs)
+        }
+        persist()
+    }
+
+    fun deleteLogEntry(dateKey: String, index: Int) {
+        updateLogEntrySets(dateKey, index, 0)
+    }
+
+    fun addManualLogEntry(dateKey: String, exerciseName: String, group: MuscleGroup, sets: Int) {
+        val cleanName = exerciseName.trim().ifEmpty { "补充训练" }
+        val cleanSets = sets.coerceIn(1, 50)
+        _state.update { s ->
+            val list = s.workoutLogs[dateKey].orEmpty().toMutableList()
+            val existingIdx = list.indexOfFirst { it.exerciseName == cleanName && it.muscleGroup == group }
+            if (existingIdx >= 0) {
+                list[existingIdx] = list[existingIdx].copy(
+                    completedSets = (list[existingIdx].completedSets + cleanSets).coerceAtMost(50)
+                )
+            } else {
+                list.add(WorkoutLogEntry(dateKey, cleanName, group, cleanSets))
+            }
+            val updatedLogs = s.workoutLogs.toMutableMap().apply { put(dateKey, list) }
+            s.copy(workoutLogs = updatedLogs)
         }
         persist()
     }
@@ -324,17 +445,19 @@ object WorkoutStore {
             } else {
                 updatedPlans[dateKey] = DayPlan(dateKey, focusGroup, exercises)
             }
-            // 如果编辑的是今天且训练未进行中，自动同步到今日训练列表
             val shouldSyncToday = dateKey == today && exercises.isNotEmpty()
             if (shouldSyncToday) {
-                val firstRest = exercises.first().restSeconds
+                val fresh = exercises.map { it.copy(completedSets = 0) }
+                val firstRest = fresh.first().restSeconds
                 s.copy(
                     dayPlans = updatedPlans,
-                    exercises = exercises.map { it.copy(completedSets = 0) },
+                    exercises = fresh,
                     currentExerciseIndex = 0,
                     currentSet = 1,
+                    phase = TimerPhase.IDLE,
                     restDurationSec = firstRest,
-                    remainingMs = firstRest * 1000L
+                    remainingMs = firstRest * 1000L,
+                    targetEndRealtimeMs = 0L
                 )
             } else {
                 s.copy(dayPlans = updatedPlans)
@@ -367,6 +490,28 @@ object WorkoutStore {
         _state.update { s ->
             val updated = s.dayPlans.toMutableMap().apply { remove(dateKey) }
             s.copy(dayPlans = updated)
+        }
+        persist()
+    }
+
+    // === 自定义快捷模板管理 ===
+    fun saveTemplate(template: WorkoutTemplate) {
+        _state.update { s ->
+            val list = s.templates.toMutableList()
+            val idx = list.indexOfFirst { it.id == template.id }
+            if (idx >= 0) {
+                list[idx] = template
+            } else {
+                list.add(template)
+            }
+            s.copy(templates = list)
+        }
+        persist()
+    }
+
+    fun deleteTemplate(templateId: String) {
+        _state.update { s ->
+            s.copy(templates = s.templates.filterNot { it.id == templateId })
         }
         persist()
     }
@@ -406,6 +551,41 @@ object WorkoutStore {
                 )
             }
             out.takeIf { it.isNotEmpty() }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun serializeTemplates(list: List<WorkoutTemplate>): String {
+        val arr = JSONArray()
+        list.forEach { t ->
+            arr.put(JSONObject().apply {
+                put("id", t.id)
+                put("title", t.title)
+                put("focus", t.focus.name)
+                put("exercises", JSONArray(serializeExercises(t.exercises)))
+            })
+        }
+        return arr.toString()
+    }
+
+    private fun parseTemplates(json: String?): List<WorkoutTemplate>? {
+        if (json.isNullOrBlank()) return null
+        return try {
+            val arr = JSONArray(json)
+            val out = mutableListOf<WorkoutTemplate>()
+            for (i in 0 until arr.length()) {
+                val obj = arr.getJSONObject(i)
+                out.add(
+                    WorkoutTemplate(
+                        id = obj.optString("id", UUID.randomUUID().toString()),
+                        title = obj.getString("title"),
+                        focus = MuscleGroup.fromNameOrDefault(obj.optString("focus")),
+                        exercises = parseExercises(obj.optJSONArray("exercises")?.toString()).orEmpty()
+                    )
+                )
+            }
+            out
         } catch (_: Exception) {
             null
         }

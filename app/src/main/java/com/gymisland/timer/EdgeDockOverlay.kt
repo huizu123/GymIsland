@@ -6,6 +6,7 @@ import android.animation.ObjectAnimator
 import android.animation.ValueAnimator
 import android.annotation.SuppressLint
 import android.content.Context
+import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.Typeface
@@ -37,17 +38,18 @@ class EdgeDockOverlay(
     private var cardBg: GradientDrawable? = null
     private var layoutParams: WindowManager.LayoutParams? = null
 
-    // 贴边极简态视图（只显示小圆点 + 倒计时/组数）
+    // 贴边极简态视图
     private var compactRow: LinearLayout? = null
     private var statusDot: View? = null
     private var compactTimeText: TextView? = null
 
-    // 展开态视图（点击卡片本体打开主页，点外部区域收起）
+    // 展开态视图
     private var expandedPanel: LinearLayout? = null
     private var expandedHeader: TextView? = null
     private var expandedBigText: TextView? = null
     private var expandedSubText: TextView? = null
     private var progressBar: ProgressBar? = null
+    private var progressBg: GradientDrawable? = null
     private var progressFg: GradientDrawable? = null
 
     private var isShown = false
@@ -55,7 +57,6 @@ class EdgeDockOverlay(
     private var isExpanded = false
     private var dockRight = true
     private var lastPhase = TimerPhase.IDLE
-    private var lastAccentHex: Long = -1L
 
     private var snapAnimator: ValueAnimator? = null
     private var morphAnimator: ValueAnimator? = null
@@ -77,16 +78,36 @@ class EdgeDockOverlay(
     private val screenWidthPx get() = context.resources.displayMetrics.widthPixels
     private val screenHeightPx get() = context.resources.displayMetrics.heightPixels
 
-    private val compactWidthPx get() = dp(74)
+    private val compactWidthPx get() = dp(76)
     private val compactHeightPx get() = dp(34)
     private val expandedWidthPx get() = dp(248)
     private val expandedHeightRestingPx get() = dp(116)
     private val expandedHeightOtherPx get() = dp(104)
     private val expandedEdgeMarginPx get() = dp(12)
 
+    private fun isDarkMode(settings: AppSettings): Boolean {
+        return when (settings.themeMode) {
+            ThemeMode.DARK -> true
+            ThemeMode.LIGHT -> false
+            ThemeMode.SYSTEM -> {
+                val mask = context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK
+                mask == Configuration.UI_MODE_NIGHT_YES
+            }
+        }
+    }
+
+    private fun effectiveAccentColor(settings: AppSettings, dark: Boolean): Int {
+        return if (!dark && settings.accentTheme == AccentTheme.LIME) {
+            Color.parseColor("#4D7C0F")
+        } else {
+            settings.accentTheme.primaryHex.toInt()
+        }
+    }
+
     fun showOrUpdate(state: WorkoutState) {
         val shouldShow = state.settings.edgeOverlayEnabled &&
             state.phase != TimerPhase.IDLE &&
+            state.phase != TimerPhase.COMPLETED &&
             !state.isAppInForeground &&
             Settings.canDrawOverlays(context)
 
@@ -116,8 +137,8 @@ class EdgeDockOverlay(
     fun resetPosition(dockRight: Boolean, yFraction: Float) {
         this.dockRight = dockRight
         val params = layoutParams ?: return
-        val w = if (isExpanded) expandedWidthPx else compactWidthPx
-        params.x = targetXForState(w, isExpanded, dockRight)
+        params.gravity = Gravity.TOP or (if (dockRight) Gravity.END else Gravity.START)
+        params.x = if (isExpanded) expandedEdgeMarginPx else 0
         params.y = (screenHeightPx * yFraction).toInt().coerceIn(dp(60), screenHeightPx - dp(160))
         applyCornerRadii(isExpanded, dockRight)
         safeUpdateWindowLayout()
@@ -161,12 +182,9 @@ class EdgeDockOverlay(
         val startOffset = if (dockRight) dpF(90f) else -dpF(90f)
         target.translationX = startOffset
         target.alpha = 0.2f
-        target.animate()
-            .alpha(1f)
-            .setDuration(180L)
-            .start()
+        target.animate().alpha(1f).setDuration(180L).start()
         slideAnimator = ObjectAnimator.ofFloat(target, View.TRANSLATION_X, startOffset, 0f).apply {
-            duration = 260L
+            duration = 250L
             interpolator = DecelerateInterpolator(2.0f)
             start()
         }
@@ -199,28 +217,17 @@ class EdgeDockOverlay(
         stopAlertPulse()
     }
 
-    private fun targetXForState(widthPx: Int, expanded: Boolean, rightSide: Boolean): Int {
-        val pad = dp(6)
-        val totalWindowW = widthPx + pad * 2
-        return if (expanded) {
-            if (rightSide) screenWidthPx - totalWindowW - expandedEdgeMarginPx else expandedEdgeMarginPx
-        } else {
-            // 贴紧屏幕左右边缘，视觉上像安卓侧边栏胶囊
-            if (rightSide) screenWidthPx - widthPx - pad else -pad
-        }
-    }
-
     @SuppressLint("ClickableViewAccessibility")
     private fun createAndAttachView(state: WorkoutState) {
         val startExpanded = state.phase == TimerPhase.ALERTING
         isExpanded = startExpanded
-        lastAccentHex = state.settings.accentTheme.primaryHex
+        val dark = isDarkMode(state.settings)
+        val accentInt = effectiveAccentColor(state.settings, dark)
 
-        val pad = dp(6)
         val frame = FrameLayout(context).apply {
             clipChildren = false
             clipToPadding = false
-            setPadding(pad, pad, pad, pad)
+            setPadding(dp(4), dp(6), dp(4), dp(6))
         }
 
         val initW = if (startExpanded) expandedWidthPx else compactWidthPx
@@ -228,8 +235,8 @@ class EdgeDockOverlay(
 
         val bg = GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
-            setColor(Color.parseColor("#EE10141C"))
-            setStroke(dp(1), Color.parseColor("#2A3344"))
+            setColor(if (dark) Color.parseColor("#EE10141C") else Color.parseColor("#F5FFFFFF"))
+            setStroke(dp(1), if (dark) Color.parseColor("#2A3344") else Color.parseColor("#CBD5E1"))
         }
         cardBg = bg
         applyCornerRadii(startExpanded, dockRight)
@@ -253,7 +260,7 @@ class EdgeDockOverlay(
         val dot = View(context).apply {
             background = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL
-                setColor(state.settings.accentTheme.primaryHex.toInt())
+                setColor(accentInt)
             }
         }
         cRow.addView(dot, LinearLayout.LayoutParams(dp(6), dp(6)).apply {
@@ -261,7 +268,7 @@ class EdgeDockOverlay(
         })
 
         val cTime = TextView(context).apply {
-            setTextColor(Color.parseColor("#F8FAFC"))
+            setTextColor(accentInt)
             textSize = 13f
             setTypeface(Typeface.MONOSPACE, Typeface.BOLD)
             maxLines = 1
@@ -279,7 +286,7 @@ class EdgeDockOverlay(
         }
 
         val expHeader = TextView(context).apply {
-            setTextColor(Color.parseColor("#CBD5E1"))
+            setTextColor(if (dark) Color.parseColor("#CBD5E1") else Color.parseColor("#334155"))
             textSize = 12f
             typeface = Typeface.DEFAULT_BOLD
             gravity = Gravity.CENTER
@@ -289,7 +296,7 @@ class EdgeDockOverlay(
         expPanel.addView(expHeader, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
 
         val expBig = TextView(context).apply {
-            setTextColor(Color.parseColor("#FFFFFF"))
+            setTextColor(if (dark) Color.parseColor("#FFFFFF") else Color.parseColor("#0F172A"))
             textSize = 28f
             setTypeface(Typeface.MONOSPACE, Typeface.BOLD)
             gravity = Gravity.CENTER
@@ -300,7 +307,7 @@ class EdgeDockOverlay(
         val pBar = ProgressBar(context, null, android.R.attr.progressBarStyleHorizontal).apply {
             max = 100
             progress = 0
-            progressDrawable = createProgressDrawable(state.settings.accentTheme.primaryHex.toInt())
+            progressDrawable = createProgressDrawable(accentInt, dark)
         }
         expPanel.addView(pBar, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(4)).apply {
             bottomMargin = dp(6)
@@ -322,6 +329,7 @@ class EdgeDockOverlay(
             .toInt()
             .coerceIn(dp(64), screenHeightPx - dp(160))
 
+        // 核心修复：右侧贴边时直接用 Gravity.END 锚定右边缘，展开/收缩宽度变化时绝对不抽动！
         val params = WindowManager.LayoutParams(
             WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.WRAP_CONTENT,
@@ -333,8 +341,8 @@ class EdgeDockOverlay(
                 WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
             PixelFormat.TRANSLUCENT
         ).apply {
-            gravity = Gravity.TOP or Gravity.START
-            x = targetXForState(initW, startExpanded, dockRight)
+            gravity = Gravity.TOP or (if (dockRight) Gravity.END else Gravity.START)
+            x = if (startExpanded) expandedEdgeMarginPx else 0
             y = initY
         }
 
@@ -351,7 +359,7 @@ class EdgeDockOverlay(
         // 拖动贴边 + 点击交互
         var downRawX = 0f
         var downRawY = 0f
-        var startX = 0
+        var startLeftX = 0
         var startY = 0
         var isDragging = false
 
@@ -361,7 +369,12 @@ class EdgeDockOverlay(
                     snapAnimator?.cancel()
                     downRawX = event.rawX
                     downRawY = event.rawY
-                    startX = params.x
+                    val currentWindowW = frame.width.coerceAtLeast(container.layoutParams.width + dp(8))
+                    startLeftX = if (dockRight) {
+                        screenWidthPx - currentWindowW - params.x
+                    } else {
+                        params.x
+                    }
                     startY = params.y
                     isDragging = false
                     true
@@ -370,8 +383,13 @@ class EdgeDockOverlay(
                     val dx = (event.rawX - downRawX).toInt()
                     val dy = (event.rawY - downRawY).toInt()
                     if (abs(dx) > dp(6) || abs(dy) > dp(6)) {
-                        isDragging = true
-                        params.x = (startX + dx).coerceIn(-dp(10), screenWidthPx - container.width + dp(10))
+                        if (!isDragging) {
+                            isDragging = true
+                            // 拖动期间临时切回 Gravity.START 方便自由跟手移动
+                            params.gravity = Gravity.TOP or Gravity.START
+                        }
+                        val currentWindowW = frame.width.coerceAtLeast(container.layoutParams.width + dp(8))
+                        params.x = (startLeftX + dx).coerceIn(0, (screenWidthPx - currentWindowW).coerceAtLeast(0))
                         params.y = (startY + dy).coerceIn(dp(48), screenHeightPx - dp(140))
                         safeUpdateWindowLayout()
                     }
@@ -379,12 +397,12 @@ class EdgeDockOverlay(
                 }
                 MotionEvent.ACTION_UP -> {
                     if (isDragging) {
-                        // 自动吸附到距离屏幕左/右边缘最近的一侧
-                        val centerX = params.x + container.width / 2
+                        val currentWindowW = frame.width.coerceAtLeast(container.layoutParams.width + dp(8))
+                        val centerX = params.x + currentWindowW / 2
                         dockRight = centerX >= screenWidthPx / 2
                         val yFrac = (params.y.toFloat() / screenHeightPx.toFloat()).coerceIn(0.08f, 0.82f)
                         WorkoutStore.saveEdgePosition(dockRight, yFrac)
-                        snapToNearestEdge()
+                        snapToNearestEdge(currentWindowW)
                     } else {
                         if (isExpanded) {
                             onOpenApp()
@@ -421,47 +439,64 @@ class EdgeDockOverlay(
         }
     }
 
-    private fun snapToNearestEdge() {
+    private fun snapToNearestEdge(windowW: Int) {
         val params = layoutParams ?: return
-        val w = if (isExpanded) expandedWidthPx else compactWidthPx
-        val targetX = targetXForState(w, isExpanded, dockRight)
+        val margin = if (isExpanded) expandedEdgeMarginPx else 0
         val startX = params.x
+        val targetLeftX = if (dockRight) {
+            (screenWidthPx - windowW - margin).coerceAtLeast(0)
+        } else {
+            margin
+        }
 
         applyCornerRadii(isExpanded, dockRight)
         snapAnimator?.cancel()
-        snapAnimator = ValueAnimator.ofInt(startX, targetX).apply {
-            duration = 230L
+        snapAnimator = ValueAnimator.ofInt(startX, targetLeftX).apply {
+            duration = 220L
             interpolator = DecelerateInterpolator(2.2f)
             addUpdateListener { anim ->
                 params.x = anim.animatedValue as Int
                 safeUpdateWindowLayout()
             }
+            addListener(object : AnimatorListenerAdapter() {
+                override fun onAnimationEnd(animation: Animator) {
+                    // 吸附结束后锁定对应侧的 Gravity（START 或 END），确保后续展开动画左右对称丝滑
+                    params.gravity = Gravity.TOP or (if (dockRight) Gravity.END else Gravity.START)
+                    params.x = margin
+                    safeUpdateWindowLayout()
+                }
+            })
             start()
         }
     }
 
     private fun renderState(state: WorkoutState) {
-        val accentInt = state.settings.accentTheme.primaryHex.toInt()
-        if (lastAccentHex != state.settings.accentTheme.primaryHex) {
-            lastAccentHex = state.settings.accentTheme.primaryHex
-            progressFg?.setColor(accentInt)
-        }
+        val dark = isDarkMode(state.settings)
+        val accentInt = effectiveAccentColor(state.settings, dark)
+        val bgColor = if (dark) Color.parseColor("#EE10141C") else Color.parseColor("#F5FFFFFF")
+        val titleTextColor = if (dark) Color.parseColor("#CBD5E1") else Color.parseColor("#334155")
+        val bigTextColor = if (dark) Color.parseColor("#FFFFFF") else Color.parseColor("#0F172A")
+        val trackColor = if (dark) Color.parseColor("#1E2430") else Color.parseColor("#E2E8F0")
+        val defaultStroke = if (dark) Color.parseColor("#2A3344") else Color.parseColor("#CBD5E1")
+
+        cardBg?.setColor(bgColor)
+        progressBg?.setColor(trackColor)
+        progressFg?.setColor(accentInt)
+        expandedHeader?.setTextColor(titleTextColor)
 
         val ex = state.currentExercise
         val exName = ex?.name ?: "健身训练"
         val setText = if (ex != null) "第 ${state.currentSet}/${ex.totalSets} 组" else ""
         val isAlert = state.phase == TimerPhase.ALERTING
-        val isResting = state.phase == TimerPhase.RESTING
 
-        // 倒计时结束瞬间：自动平滑展开提醒
         if (isAlert && lastPhase != TimerPhase.ALERTING && !isExpanded) {
             animateMorph(expand = true, isResting = false)
         }
 
         val strokeColor = when {
             isAlert -> accentInt
-            isExpanded -> Color.parseColor("#334155")
-            else -> Color.parseColor("#2A3344")
+            !isExpanded -> accentInt
+            else -> defaultStroke
         }
         cardBg?.setStroke(dp(if (isAlert) 2 else 1), strokeColor)
 
@@ -473,7 +508,7 @@ class EdgeDockOverlay(
                 compactTimeText?.text = formatCountdown(state.remainingMs)
 
                 expandedHeader?.text = "$exName · $setText"
-                expandedBigText?.setTextColor(Color.parseColor("#FFFFFF"))
+                expandedBigText?.setTextColor(bigTextColor)
                 expandedBigText?.text = formatCountdown(state.remainingMs)
                 progressBar?.visibility = View.VISIBLE
                 progressBar?.progress = (state.restProgressFraction * 100).toInt().coerceIn(0, 100)
@@ -481,8 +516,9 @@ class EdgeDockOverlay(
             }
 
             TimerPhase.ALERTING -> {
-                (statusDot?.background as? GradientDrawable)?.setColor(Color.parseColor("#FF6B35"))
-                compactTimeText?.setTextColor(Color.parseColor("#FF6B35"))
+                val alertColor = Color.parseColor("#FF6B35")
+                (statusDot?.background as? GradientDrawable)?.setColor(alertColor)
+                compactTimeText?.setTextColor(alertColor)
                 compactTimeText?.text = "00:00"
 
                 expandedHeader?.text = "$exName · 准备下一组"
@@ -498,18 +534,19 @@ class EdgeDockOverlay(
 
             TimerPhase.WORKING -> {
                 stopAlertPulse()
-                (statusDot?.background as? GradientDrawable)?.setColor(Color.parseColor("#38BDF8"))
-                compactTimeText?.setTextColor(Color.parseColor("#F1F5F9"))
+                // 缩小态颜色完全跟随软件设置的主题配色！
+                (statusDot?.background as? GradientDrawable)?.setColor(accentInt)
+                compactTimeText?.setTextColor(accentInt)
                 compactTimeText?.text = if (ex != null) "${state.currentSet}/${ex.totalSets}" else "训练"
 
                 expandedHeader?.text = "$exName · ${ex?.muscleGroup?.label ?: ""}"
-                expandedBigText?.setTextColor(Color.parseColor("#38BDF8"))
+                expandedBigText?.setTextColor(accentInt)
                 expandedBigText?.text = "第 ${state.currentSet} 组"
                 progressBar?.visibility = View.GONE
                 expandedSubText?.text = "训练中 · 轻点进主页 / 点外部收起"
             }
 
-            TimerPhase.IDLE -> {
+            TimerPhase.IDLE, TimerPhase.COMPLETED -> {
                 stopAlertPulse()
             }
         }
@@ -527,6 +564,9 @@ class EdgeDockOverlay(
         morphAnimator?.cancel()
         snapAnimator?.cancel()
 
+        // 确保锚定在对应侧边（左=START，右=END），彻底消除右侧抽动
+        params.gravity = Gravity.TOP or (if (dockRight) Gravity.END else Gravity.START)
+
         val startW = container.layoutParams.width
         val startH = container.layoutParams.height
         val targetW = if (expand) expandedWidthPx else compactWidthPx
@@ -536,8 +576,8 @@ class EdgeDockOverlay(
             compactHeightPx
         }
 
-        val startX = params.x
-        val targetX = targetXForState(targetW, expand, dockRight)
+        val startMargin = params.x
+        val targetMargin = if (expand) expandedEdgeMarginPx else 0
 
         applyCornerRadii(expand, dockRight)
 
@@ -551,29 +591,28 @@ class EdgeDockOverlay(
             cRow.alpha = 0f
         }
 
-        // 克制丝滑的减速曲线：不夸张回弹，不向一侧怪抖
         morphAnimator = ValueAnimator.ofFloat(0f, 1f).apply {
-            duration = 230L
+            duration = 220L
             interpolator = DecelerateInterpolator(2.0f)
 
             addUpdateListener { anim ->
                 val t = anim.animatedValue as Float
                 val curW = (startW + (targetW - startW) * t).toInt()
                 val curH = (startH + (targetH - startH) * t).toInt()
-                val curX = (startX + (targetX - startX) * t).toInt()
+                val curMargin = (startMargin + (targetMargin - startMargin) * t).toInt()
 
                 val lp = container.layoutParams
                 lp.width = curW
                 lp.height = curH
                 container.layoutParams = lp
 
-                params.x = curX
+                params.x = curMargin
                 safeUpdateWindowLayout()
 
                 if (expand) {
-                    expPanel.alpha = ((t - 0.25f) / 0.75f).coerceIn(0f, 1f)
+                    expPanel.alpha = ((t - 0.2f) / 0.8f).coerceIn(0f, 1f)
                 } else {
-                    cRow.alpha = ((t - 0.25f) / 0.75f).coerceIn(0f, 1f)
+                    cRow.alpha = ((t - 0.2f) / 0.8f).coerceIn(0f, 1f)
                 }
             }
 
@@ -583,7 +622,7 @@ class EdgeDockOverlay(
                     lp.width = targetW
                     lp.height = targetH
                     container.layoutParams = lp
-                    params.x = targetX
+                    params.x = targetMargin
                     if (expand) expPanel.alpha = 1f else cRow.alpha = 1f
                     safeUpdateWindowLayout()
                 }
@@ -634,17 +673,18 @@ class EdgeDockOverlay(
         }
     }
 
-    private fun createProgressDrawable(accentColor: Int): Drawable {
+    private fun createProgressDrawable(accentColor: Int, dark: Boolean): Drawable {
         val bg = GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
             cornerRadius = dpF(4f)
-            setColor(Color.parseColor("#1E2430"))
+            setColor(if (dark) Color.parseColor("#1E2430") else Color.parseColor("#E2E8F0"))
         }
         val fg = GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
             cornerRadius = dpF(4f)
             setColor(accentColor)
         }
+        progressBg = bg
         progressFg = fg
         val clip = ClipDrawable(fg, Gravity.START, ClipDrawable.HORIZONTAL)
         return LayerDrawable(arrayOf(bg, clip)).apply {

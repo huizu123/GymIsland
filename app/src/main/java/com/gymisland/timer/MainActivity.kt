@@ -94,7 +94,8 @@ class MainActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         WorkoutStore.setAppForeground(true)
-        if (WorkoutStore.state.value.phase != TimerPhase.IDLE) {
+        val phase = WorkoutStore.state.value.phase
+        if (phase != TimerPhase.IDLE && phase != TimerPhase.COMPLETED) {
             TimerForegroundService.sendAction(this, TimerForegroundService.ACTION_REFRESH_UI)
         }
     }
@@ -107,7 +108,8 @@ class MainActivity : ComponentActivity() {
     override fun onStop() {
         super.onStop()
         WorkoutStore.setAppForeground(false)
-        if (WorkoutStore.state.value.phase != TimerPhase.IDLE) {
+        val phase = WorkoutStore.state.value.phase
+        if (phase != TimerPhase.IDLE && phase != TimerPhase.COMPLETED) {
             TimerForegroundService.sendAction(this, TimerForegroundService.ACTION_REFRESH_UI)
         }
     }
@@ -214,7 +216,8 @@ private fun GymRootContainer(
                 MainTab.TRAIN -> TrainScreen(
                     state = state,
                     permissionTick = permissionTick,
-                    onOpenSettings = { showSettings = true }
+                    onOpenSettings = { showSettings = true },
+                    onGoToLoad = { currentTab = MainTab.LOAD }
                 )
                 MainTab.LOAD -> LoadScreen(
                     state = state,

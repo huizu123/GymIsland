@@ -4,7 +4,12 @@ import android.Manifest
 import android.content.pm.PackageManager
 import android.os.Build
 import android.provider.Settings
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -33,7 +38,9 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -53,6 +60,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -60,18 +70,22 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import java.time.LocalDate
 import java.time.format.TextStyle
 import java.util.Locale
+import kotlin.math.cos
+import kotlin.math.sin
 
 @Composable
 fun TrainScreen(
     state: WorkoutState,
     permissionTick: Int,
-    onOpenSettings: () -> Unit
+    onOpenSettings: () -> Unit,
+    onGoToLoad: () -> Unit
 ) {
     val context = LocalContext.current
     val colors = LocalGymColors.current
@@ -97,7 +111,7 @@ fun TrainScreen(
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        // 极简顶栏（去掉多余宣传标题，仅留日期+部位标签+设置图标）
+        // 极简顶栏
         item {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -142,7 +156,7 @@ fun TrainScreen(
             }
         }
 
-        // 若缺少悬浮窗/通知权限，显示一条精简提示点击直达设置页
+        // 缺少悬浮窗/通知权限提醒
         if (needsPermission) {
             item {
                 Row(
@@ -172,28 +186,38 @@ fun TrainScreen(
             WorkoutOverviewProgressCard(state = state)
         }
 
-        // 核心计时主卡片（环形休息进度条 + 分段组数进度条 + 简洁按钮）
+        // 全部训练完成 -> 精美动画鼓励卡片；否则显示核心计时主卡片
         item {
-            HeroTimerCard(
-                state = state,
-                onStartWorkout = {
-                    TimerForegroundService.sendAction(context, TimerForegroundService.ACTION_START_WORKOUT)
-                },
-                onCompleteSet = {
-                    TimerForegroundService.sendAction(context, TimerForegroundService.ACTION_START_REST)
-                },
-                onAdjustSec = { delta ->
-                    TimerForegroundService.sendAction(context, TimerForegroundService.ACTION_ADJUST_SEC) {
-                        putExtra(TimerForegroundService.EXTRA_DELTA_SEC, delta)
+            if (state.phase == TimerPhase.COMPLETED) {
+                WorkoutCompletedCard(
+                    state = state,
+                    onGoToLoad = onGoToLoad,
+                    onRestart = {
+                        WorkoutStore.resetTodayWorkout()
                     }
-                },
-                onNextSet = {
-                    TimerForegroundService.sendAction(context, TimerForegroundService.ACTION_NEXT_SET)
-                },
-                onStop = {
-                    TimerForegroundService.sendAction(context, TimerForegroundService.ACTION_STOP)
-                }
-            )
+                )
+            } else {
+                HeroTimerCard(
+                    state = state,
+                    onStartWorkout = {
+                        TimerForegroundService.sendAction(context, TimerForegroundService.ACTION_START_WORKOUT)
+                    },
+                    onCompleteSet = {
+                        TimerForegroundService.sendAction(context, TimerForegroundService.ACTION_START_REST)
+                    },
+                    onAdjustSec = { delta ->
+                        TimerForegroundService.sendAction(context, TimerForegroundService.ACTION_ADJUST_SEC) {
+                            putExtra(TimerForegroundService.EXTRA_DELTA_SEC, delta)
+                        }
+                    },
+                    onNextSet = {
+                        TimerForegroundService.sendAction(context, TimerForegroundService.ACTION_NEXT_SET)
+                    },
+                    onStop = {
+                        TimerForegroundService.sendAction(context, TimerForegroundService.ACTION_STOP)
+                    }
+                )
+            }
         }
 
         // 今日动作清单标题
@@ -221,11 +245,11 @@ fun TrainScreen(
         itemsIndexed(state.exercises, key = { _, item -> item.id }) { index, item ->
             ExerciseProgressRow(
                 item = item,
-                selected = index == state.currentExerciseIndex,
+                selected = index == state.currentExerciseIndex && state.phase != TimerPhase.COMPLETED,
                 canDelete = state.exercises.size > 1,
                 onSelect = {
                     WorkoutStore.selectExercise(index)
-                    if (state.phase != TimerPhase.IDLE) {
+                    if (state.phase != TimerPhase.IDLE && state.phase != TimerPhase.COMPLETED) {
                         TimerForegroundService.sendAction(context, TimerForegroundService.ACTION_REFRESH_UI)
                     }
                 },
@@ -245,6 +269,219 @@ fun TrainScreen(
                 showAddDialog = false
             }
         )
+    }
+}
+
+@Composable
+private fun WorkoutCompletedCard(
+    state: WorkoutState,
+    onGoToLoad: () -> Unit,
+    onRestart: () -> Unit
+) {
+    val colors = LocalGymColors.current
+    val infiniteTransition = rememberInfiniteTransition(label = "celebration")
+    val haloScale by infiniteTransition.animateFloat(
+        initialValue = 0.88f,
+        targetValue = 1.15f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(1400, easing = LinearEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "haloScale"
+    )
+    val sparklePhase by infiniteTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = 360f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(6000, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "sparklePhase"
+    )
+
+    val quotes = remember {
+        listOf(
+            "自律是最顶级的天赋，今天又强了一点！",
+            "每一组坚持都在重塑更好的自己，干得漂亮！",
+            "计划全部打卡完成，好好拉伸补充蛋白质吧！"
+        )
+    }
+    val quote = quotes[state.totalCompletedSets % quotes.size]
+
+    Card(
+        colors = CardDefaults.cardColors(containerColor = colors.surface),
+        shape = RoundedCornerShape(26.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .border(1.5.dp, colors.accent.copy(alpha = 0.65f), RoundedCornerShape(26.dp))
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp, vertical = 24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            // 动画奖杯 + 环绕彩星礼花
+            Box(
+                modifier = Modifier.size(144.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    val cx = size.width / 2f
+                    val cy = size.height / 2f
+                    val baseR = size.minDimension * 0.34f
+
+                    // 脉冲光环
+                    drawCircle(
+                        color = colors.accent.copy(alpha = 0.14f),
+                        radius = baseR * haloScale * 1.25f,
+                        center = Offset(cx, cy)
+                    )
+                    drawCircle(
+                        color = colors.accent.copy(alpha = 0.22f),
+                        radius = baseR * 0.96f,
+                        center = Offset(cx, cy)
+                    )
+
+                    // 环绕彩点礼花
+                    val confettiColors = listOf(
+                        colors.accent,
+                        Color(0xFFF59E0B),
+                        Color(0xFF38BDF8),
+                        Color(0xFFFB7185),
+                        Color(0xFFA78BFA),
+                        Color(0xFF22C55E)
+                    )
+                    for (i in 0 until 12) {
+                        val angleRad = Math.toRadians((sparklePhase + i * 30f).toDouble())
+                        val orbit = baseR * (if (i % 2 == 0) 1.38f else 1.18f)
+                        val px = cx + (cos(angleRad) * orbit).toFloat()
+                        val py = cy + (sin(angleRad) * orbit).toFloat()
+                        drawCircle(
+                            color = confettiColors[i % confettiColors.size],
+                            radius = if (i % 2 == 0) 5.5f else 3.8f,
+                            center = Offset(px, py)
+                        )
+                    }
+
+                    // 简洁精致的奖杯图形
+                    val gold = Color(0xFFF59E0B)
+                    // 杯身
+                    drawRoundRect(
+                        color = gold,
+                        topLeft = Offset(cx - 28f, cy - 30f),
+                        size = Size(56f, 40f),
+                        cornerRadius = CornerRadius(14f, 14f)
+                    )
+                    // 左右把手
+                    drawArc(
+                        color = gold,
+                        startAngle = 90f,
+                        sweepAngle = 180f,
+                        useCenter = false,
+                        topLeft = Offset(cx - 42f, cy - 22f),
+                        size = Size(22f, 24f),
+                        style = Stroke(width = 6f, cap = StrokeCap.Round)
+                    )
+                    drawArc(
+                        color = gold,
+                        startAngle = -90f,
+                        sweepAngle = 180f,
+                        useCenter = false,
+                        topLeft = Offset(cx + 20f, cy - 22f),
+                        size = Size(22f, 24f),
+                        style = Stroke(width = 6f, cap = StrokeCap.Round)
+                    )
+                    // 底座柱与底座
+                    drawRoundRect(
+                        color = gold,
+                        topLeft = Offset(cx - 6f, cy + 8f),
+                        size = Size(12f, 16f),
+                        cornerRadius = CornerRadius(4f, 4f)
+                    )
+                    drawRoundRect(
+                        color = gold,
+                        topLeft = Offset(cx - 22f, cy + 22f),
+                        size = Size(44f, 10f),
+                        cornerRadius = CornerRadius(6f, 6f)
+                    )
+                }
+
+                Icon(
+                    imageVector = Icons.Default.Star,
+                    contentDescription = null,
+                    tint = Color.White,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+
+            Spacer(Modifier.height(8.dp))
+            Text(
+                text = "今日训练圆满结束！",
+                color = colors.textPrimary,
+                fontSize = 21.sp,
+                fontWeight = FontWeight.Bold
+            )
+            Spacer(Modifier.height(6.dp))
+            Text(
+                text = quote,
+                color = colors.textSecondary,
+                fontSize = 13.sp,
+                textAlign = TextAlign.Center
+            )
+            Spacer(Modifier.height(14.dp))
+
+            // 战绩统计芯片
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                StatPill("完成动作", "${state.exercises.size} 项", colors.accent)
+                StatPill("有效总组数", "${state.totalCompletedSets} 组", colors.workingBlue)
+            }
+
+            Spacer(Modifier.height(20.dp))
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                OutlinedButton(
+                    onClick = onRestart,
+                    shape = RoundedCornerShape(15.dp),
+                    modifier = Modifier.height(48.dp)
+                ) {
+                    Icon(Icons.Default.Refresh, contentDescription = null, tint = colors.textSecondary, modifier = Modifier.size(17.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("再来一轮", color = colors.textSecondary, fontSize = 13.5f.sp)
+                }
+                Button(
+                    onClick = onGoToLoad,
+                    colors = ButtonDefaults.buttonColors(containerColor = colors.accent, contentColor = colors.onAccent),
+                    shape = RoundedCornerShape(15.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(48.dp)
+                ) {
+                    Text("查看今日负荷", fontSize = 14.5f.sp, fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun StatPill(label: String, value: String, tint: Color) {
+    val colors = LocalGymColors.current
+    Column(
+        modifier = Modifier
+            .clip(RoundedCornerShape(14.dp))
+            .background(colors.surfaceElevated)
+            .padding(horizontal = 16.dp, vertical = 8.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Text(value, color = tint, fontSize = 16.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace)
+        Text(label, color = colors.textSecondary, fontSize = 11.sp)
     }
 }
 
@@ -275,7 +512,6 @@ private fun WorkoutOverviewProgressCard(state: WorkoutState) {
                 .padding(horizontal = 16.dp, vertical = 14.dp),
             horizontalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            // 动作数进度
             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -293,7 +529,6 @@ private fun WorkoutOverviewProgressCard(state: WorkoutState) {
                 SleekLinearBar(progress = exProgress, fillColor = colors.accent, trackColor = colors.trackBg)
             }
 
-            // 总组数进度
             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -358,7 +593,7 @@ private fun HeroTimerCard(
             TimerPhase.RESTING -> 1f - state.restProgressFraction
             TimerPhase.ALERTING -> 1f
             TimerPhase.WORKING -> (completedSets.toFloat() / totalSets.coerceAtLeast(1).toFloat()).coerceIn(0f, 1f)
-            TimerPhase.IDLE -> 0f
+            TimerPhase.IDLE, TimerPhase.COMPLETED -> 0f
         },
         animationSpec = tween(260),
         label = "ringProgress"
@@ -368,7 +603,7 @@ private fun HeroTimerCard(
         TimerPhase.RESTING -> colors.accent
         TimerPhase.ALERTING -> colors.alertOrange
         TimerPhase.WORKING -> colors.workingBlue
-        TimerPhase.IDLE -> colors.accent.copy(alpha = 0.35f)
+        TimerPhase.IDLE, TimerPhase.COMPLETED -> colors.accent.copy(alpha = 0.35f)
     }
 
     Card(
@@ -386,7 +621,6 @@ private fun HeroTimerCard(
             modifier = Modifier.padding(20.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            // 动作名 + 状态徽章
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -405,7 +639,7 @@ private fun HeroTimerCard(
                     TimerPhase.RESTING -> "休息中"
                     TimerPhase.ALERTING -> "时间到"
                     TimerPhase.WORKING -> "第 ${state.currentSet}/$totalSets 组"
-                    TimerPhase.IDLE -> "就绪"
+                    TimerPhase.IDLE, TimerPhase.COMPLETED -> "就绪"
                 }
                 Box(
                     modifier = Modifier
@@ -419,7 +653,6 @@ private fun HeroTimerCard(
 
             Spacer(Modifier.height(18.dp))
 
-            // 优美环形休息计时进度条
             Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier.size(176.dp)
@@ -460,7 +693,7 @@ private fun HeroTimerCard(
                             TimerPhase.RESTING -> "组间倒计时"
                             TimerPhase.ALERTING -> "准备下一组"
                             TimerPhase.WORKING -> "当前组进行中"
-                            TimerPhase.IDLE -> "默认间歇"
+                            TimerPhase.IDLE, TimerPhase.COMPLETED -> "默认间歇"
                         },
                         color = colors.textSecondary,
                         fontSize = 12.sp
@@ -470,7 +703,6 @@ private fun HeroTimerCard(
 
             Spacer(Modifier.height(16.dp))
 
-            // 当前动作组数分段进度条
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -493,9 +725,8 @@ private fun HeroTimerCard(
 
             Spacer(Modifier.height(20.dp))
 
-            // 简洁优美的操作按钮区
             when (state.phase) {
-                TimerPhase.IDLE -> {
+                TimerPhase.IDLE, TimerPhase.COMPLETED -> {
                     Button(
                         onClick = onStartWorkout,
                         colors = ButtonDefaults.buttonColors(containerColor = colors.accent, contentColor = colors.onAccent),

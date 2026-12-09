@@ -71,6 +71,11 @@ object NotificationHelper {
                 content = "$setText · 训练中"
                 shortChip = "${state.currentSet}/${ex?.totalSets ?: 4}"
             }
+            TimerPhase.COMPLETED -> {
+                title = "今日训练已完成"
+                content = "共完成 ${state.totalCompletedSets} 组"
+                shortChip = "完成"
+            }
             TimerPhase.IDLE -> {
                 title = "训练计时已就绪"
                 content = "点击进入应用"

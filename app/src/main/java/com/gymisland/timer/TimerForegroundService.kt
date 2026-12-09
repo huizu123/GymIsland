@@ -68,6 +68,10 @@ class TimerForegroundService : Service() {
                 cancelExactAlarm()
                 WorkoutStore.startWorkout()
                 stopTicker()
+                if (WorkoutStore.state.value.phase == TimerPhase.COMPLETED) {
+                    finishServiceCleanly()
+                    return START_NOT_STICKY
+                }
                 syncUiAndNotification()
             }
 
@@ -104,6 +108,10 @@ class TimerForegroundService : Service() {
             }
 
             ACTION_REFRESH_UI -> {
+                if (WorkoutStore.state.value.phase == TimerPhase.COMPLETED) {
+                    finishServiceCleanly()
+                    return START_NOT_STICKY
+                }
                 syncUiAndNotification()
             }
 
@@ -126,7 +134,17 @@ class TimerForegroundService : Service() {
     }
 
     private fun handleStartRest(customSec: Int?) {
-        WorkoutStore.completeCurrentSetAndRest(customSec)
+        val finishedAll = WorkoutStore.completeCurrentSetAndRest(customSec)
+        if (finishedAll) {
+            val state = WorkoutStore.state.value
+            AlertFeedback.triggerRestComplete(
+                context = this,
+                playSound = state.settings.soundEnabled,
+                vibrate = state.settings.vibrateEnabled
+            )
+            finishServiceCleanly()
+            return
+        }
         val state = WorkoutStore.state.value
         scheduleExactAlarm(state.targetEndRealtimeMs)
         startTicker()
@@ -146,8 +164,20 @@ class TimerForegroundService : Service() {
     private fun handleNextSet() {
         cancelExactAlarm()
         stopTicker()
-        WorkoutStore.beginNextSet()
+        val completed = WorkoutStore.beginNextSet()
+        if (completed) {
+            finishServiceCleanly()
+            return
+        }
         syncUiAndNotification()
+    }
+
+    private fun finishServiceCleanly() {
+        cancelExactAlarm()
+        stopTicker()
+        overlay.hide()
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        stopSelf()
     }
 
     private fun startTicker() {

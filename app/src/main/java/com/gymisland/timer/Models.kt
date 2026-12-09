@@ -8,22 +8,26 @@ enum class TimerPhase {
     IDLE,      // 未开始训练
     WORKING,   // 正在做这一组
     RESTING,   // 组间歇倒计时中
-    ALERTING   // 休息结束提醒中
+    ALERTING,  // 休息结束提醒中
+    COMPLETED  // 今日全部动作已完成
 }
 
 enum class MuscleGroup(
     val label: String,
     val shortLabel: String,
-    val colorHex: Long
+    val colorHex: Long,
+    val weeklyMinSets: Int,     // 最低有效周组数 (MEV)
+    val weeklyOptMin: Int,      // 最佳增肌周组数下限
+    val weeklyOptMax: Int       // 最佳增肌周组数上限 (MAV)
 ) {
-    CHEST("胸部", "胸", 0xFFEF4444),
-    BACK("背部", "背", 0xFF3B82F6),
-    LEGS("腿部", "腿", 0xFF22C55E),
-    SHOULDERS("肩部", "肩", 0xFFF59E0B),
-    ARMS("手臂", "臂", 0xFFA855F7),
-    CORE("核心", "核", 0xFF06B6D4),
-    FULL("全身", "全", 0xFFEC4899),
-    REST("休息日", "休", 0xFF64748B);
+    CHEST("胸部", "胸", 0xFFEF4444, 4, 10, 20),
+    BACK("背部", "背", 0xFF3B82F6, 4, 10, 20),
+    LEGS("腿部", "腿", 0xFF22C55E, 4, 10, 20),
+    SHOULDERS("肩部", "肩", 0xFFF59E0B, 4, 8, 16),
+    ARMS("手臂", "臂", 0xFFA855F7, 4, 6, 14),
+    CORE("核心", "核", 0xFF06B6D4, 4, 6, 14),
+    FULL("全身", "全", 0xFFEC4899, 4, 10, 20),
+    REST("休息日", "休", 0xFF64748B, 0, 0, 0);
 
     companion object {
         fun fromNameOrDefault(name: String?): MuscleGroup {
@@ -74,8 +78,15 @@ data class ExerciseItem(
     val isDone: Boolean get() = completedSets >= totalSets
 }
 
+data class WorkoutTemplate(
+    val id: String = UUID.randomUUID().toString(),
+    val title: String,
+    val focus: MuscleGroup,
+    val exercises: List<ExerciseItem>
+)
+
 data class DayPlan(
-    val dateKey: String, // yyyy-MM-dd
+    val dateKey: String,
     val focusGroup: MuscleGroup = MuscleGroup.CHEST,
     val exercises: List<ExerciseItem> = emptyList()
 )
@@ -109,7 +120,8 @@ data class WorkoutState(
     val isAppInForeground: Boolean = false,
     val settings: AppSettings = AppSettings(),
     val dayPlans: Map<String, DayPlan> = emptyMap(),
-    val workoutLogs: Map<String, List<WorkoutLogEntry>> = emptyMap()
+    val workoutLogs: Map<String, List<WorkoutLogEntry>> = emptyMap(),
+    val templates: List<WorkoutTemplate> = defaultWorkoutTemplates()
 ) {
     val currentExercise: ExerciseItem?
         get() = exercises.getOrNull(currentExerciseIndex)
@@ -135,6 +147,9 @@ data class WorkoutState(
 
     val overallSetsProgress: Float
         get() = (totalCompletedSets.toFloat() / totalPlannedSets.toFloat()).coerceIn(0f, 1f)
+
+    val allExercisesCompleted: Boolean
+        get() = exercises.isNotEmpty() && exercises.all { it.isDone }
 }
 
 private val DATE_FMT: DateTimeFormatter = DateTimeFormatter.ISO_LOCAL_DATE
@@ -163,49 +178,45 @@ fun defaultTodayExercises(): List<ExerciseItem> = listOf(
     ExerciseItem(name = "绳索下压", muscleGroup = MuscleGroup.ARMS, totalSets = 4, restSeconds = 60)
 )
 
-object PresetTemplates {
-    data class Template(val title: String, val focus: MuscleGroup, val exercises: List<ExerciseItem>)
-
-    fun all(): List<Template> = listOf(
-        Template(
-            title = "胸推日",
-            focus = MuscleGroup.CHEST,
-            exercises = listOf(
-                ExerciseItem(name = "杠铃卧推", muscleGroup = MuscleGroup.CHEST, totalSets = 4, restSeconds = 90),
-                ExerciseItem(name = "上斜哑铃卧推", muscleGroup = MuscleGroup.CHEST, totalSets = 4, restSeconds = 90),
-                ExerciseItem(name = "蝴蝶机夹胸", muscleGroup = MuscleGroup.CHEST, totalSets = 3, restSeconds = 60),
-                ExerciseItem(name = "绳索三头下压", muscleGroup = MuscleGroup.ARMS, totalSets = 4, restSeconds = 60)
-            )
-        ),
-        Template(
-            title = "拉背日",
-            focus = MuscleGroup.BACK,
-            exercises = listOf(
-                ExerciseItem(name = "引体向上", muscleGroup = MuscleGroup.BACK, totalSets = 4, restSeconds = 120),
-                ExerciseItem(name = "高位下拉", muscleGroup = MuscleGroup.BACK, totalSets = 4, restSeconds = 90),
-                ExerciseItem(name = "坐姿划船", muscleGroup = MuscleGroup.BACK, totalSets = 4, restSeconds = 75),
-                ExerciseItem(name = "哑铃弯举", muscleGroup = MuscleGroup.ARMS, totalSets = 3, restSeconds = 60)
-            )
-        ),
-        Template(
-            title = "练腿日",
-            focus = MuscleGroup.LEGS,
-            exercises = listOf(
-                ExerciseItem(name = "杠铃深蹲", muscleGroup = MuscleGroup.LEGS, totalSets = 4, restSeconds = 150),
-                ExerciseItem(name = "罗马尼亚硬拉", muscleGroup = MuscleGroup.LEGS, totalSets = 4, restSeconds = 120),
-                ExerciseItem(name = "腿举", muscleGroup = MuscleGroup.LEGS, totalSets = 4, restSeconds = 90),
-                ExerciseItem(name = "坐姿腿屈伸", muscleGroup = MuscleGroup.LEGS, totalSets = 3, restSeconds = 60)
-            )
-        ),
-        Template(
-            title = "肩核心",
-            focus = MuscleGroup.SHOULDERS,
-            exercises = listOf(
-                ExerciseItem(name = "哑铃推举", muscleGroup = MuscleGroup.SHOULDERS, totalSets = 4, restSeconds = 90),
-                ExerciseItem(name = "哑铃侧平举", muscleGroup = MuscleGroup.SHOULDERS, totalSets = 4, restSeconds = 45),
-                ExerciseItem(name = "绳索面拉", muscleGroup = MuscleGroup.SHOULDERS, totalSets = 4, restSeconds = 60),
-                ExerciseItem(name = "悬垂举腿", muscleGroup = MuscleGroup.CORE, totalSets = 4, restSeconds = 60)
-            )
+fun defaultWorkoutTemplates(): List<WorkoutTemplate> = listOf(
+    WorkoutTemplate(
+        title = "胸推日",
+        focus = MuscleGroup.CHEST,
+        exercises = listOf(
+            ExerciseItem(name = "杠铃卧推", muscleGroup = MuscleGroup.CHEST, totalSets = 4, restSeconds = 90),
+            ExerciseItem(name = "上斜哑铃卧推", muscleGroup = MuscleGroup.CHEST, totalSets = 4, restSeconds = 90),
+            ExerciseItem(name = "蝴蝶机夹胸", muscleGroup = MuscleGroup.CHEST, totalSets = 3, restSeconds = 60),
+            ExerciseItem(name = "绳索三头下压", muscleGroup = MuscleGroup.ARMS, totalSets = 4, restSeconds = 60)
+        )
+    ),
+    WorkoutTemplate(
+        title = "拉背日",
+        focus = MuscleGroup.BACK,
+        exercises = listOf(
+            ExerciseItem(name = "引体向上", muscleGroup = MuscleGroup.BACK, totalSets = 4, restSeconds = 120),
+            ExerciseItem(name = "高位下拉", muscleGroup = MuscleGroup.BACK, totalSets = 4, restSeconds = 90),
+            ExerciseItem(name = "坐姿划船", muscleGroup = MuscleGroup.BACK, totalSets = 4, restSeconds = 75),
+            ExerciseItem(name = "哑铃弯举", muscleGroup = MuscleGroup.ARMS, totalSets = 3, restSeconds = 60)
+        )
+    ),
+    WorkoutTemplate(
+        title = "练腿日",
+        focus = MuscleGroup.LEGS,
+        exercises = listOf(
+            ExerciseItem(name = "杠铃深蹲", muscleGroup = MuscleGroup.LEGS, totalSets = 4, restSeconds = 150),
+            ExerciseItem(name = "罗马尼亚硬拉", muscleGroup = MuscleGroup.LEGS, totalSets = 4, restSeconds = 120),
+            ExerciseItem(name = "腿举", muscleGroup = MuscleGroup.LEGS, totalSets = 4, restSeconds = 90),
+            ExerciseItem(name = "坐姿腿屈伸", muscleGroup = MuscleGroup.LEGS, totalSets = 3, restSeconds = 60)
+        )
+    ),
+    WorkoutTemplate(
+        title = "肩核心",
+        focus = MuscleGroup.SHOULDERS,
+        exercises = listOf(
+            ExerciseItem(name = "哑铃推举", muscleGroup = MuscleGroup.SHOULDERS, totalSets = 4, restSeconds = 90),
+            ExerciseItem(name = "哑铃侧平举", muscleGroup = MuscleGroup.SHOULDERS, totalSets = 4, restSeconds = 45),
+            ExerciseItem(name = "绳索面拉", muscleGroup = MuscleGroup.SHOULDERS, totalSets = 4, restSeconds = 60),
+            ExerciseItem(name = "悬垂举腿", muscleGroup = MuscleGroup.CORE, totalSets = 4, restSeconds = 60)
         )
     )
-}
+)
