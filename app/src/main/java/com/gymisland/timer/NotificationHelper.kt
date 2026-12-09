@@ -19,7 +19,7 @@ object NotificationHelper {
         val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         val channel = NotificationChannel(
             CHANNEL_ID,
-            "训练组间歇计时",
+            "摸鱼练组间歇计时",
             NotificationManager.IMPORTANCE_HIGH
         ).apply {
             description = "用于后台保活、状态栏实时倒计时与实况通知"
@@ -47,8 +47,13 @@ object NotificationHelper {
         val stopIntent = servicePendingIntent(context, TimerForegroundService.ACTION_STOP, 3)
 
         val ex = state.currentExercise
-        val exName = ex?.name ?: "力量训练"
-        val setText = if (ex != null) "第 ${state.currentSet}/${ex.totalSets} 组" else ""
+        val exName = ex?.name ?: "摸鱼练"
+        val stageText = if (state.isCurrentSetWarmup) {
+            "热身 ${state.currentSet}/${ex?.totalWarmupSets ?: 1}"
+        } else {
+            "正式 ${state.currentSet}/${ex?.totalSets ?: 4}"
+        }
+        val weightRep = ex?.currentActiveSetEntry?.shortSummary() ?: ""
 
         val title: String
         val content: String
@@ -57,8 +62,8 @@ object NotificationHelper {
         when (state.phase) {
             TimerPhase.RESTING -> {
                 val timeStr = formatCountdown(state.remainingMs)
-                title = "休息中 · $timeStr"
-                content = "$exName（$setText）"
+                title = if (state.isCurrentSetWarmup) "热身间歇 · $timeStr" else "组间休息 · $timeStr"
+                content = "$exName（$stageText）"
                 shortChip = timeStr
             }
             TimerPhase.ALERTING -> {
@@ -67,17 +72,17 @@ object NotificationHelper {
                 shortChip = "开始"
             }
             TimerPhase.WORKING -> {
-                title = exName
-                content = "$setText · 训练中"
-                shortChip = "${state.currentSet}/${ex?.totalSets ?: 4}"
+                title = "$exName · $weightRep"
+                content = "$stageText · 训练中"
+                shortChip = if (state.isCurrentSetWarmup) "热${state.currentSet}" else "${state.currentSet}/${ex?.totalSets ?: 4}"
             }
             TimerPhase.COMPLETED -> {
                 title = "今日训练已完成"
-                content = "共完成 ${state.totalCompletedSets} 组"
+                content = "共完成 ${state.totalCompletedSets} 正式组 · ${formatTonnage(state.todayCompletedTonnageKg)}"
                 shortChip = "完成"
             }
             TimerPhase.IDLE -> {
-                title = "训练计时已就绪"
+                title = "摸鱼练已就绪"
                 content = "点击进入应用"
                 shortChip = "就绪"
             }

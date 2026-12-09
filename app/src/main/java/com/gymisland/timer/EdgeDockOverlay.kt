@@ -38,12 +38,10 @@ class EdgeDockOverlay(
     private var cardBg: GradientDrawable? = null
     private var layoutParams: WindowManager.LayoutParams? = null
 
-    // 贴边极简态视图
     private var compactRow: LinearLayout? = null
     private var statusDot: View? = null
     private var compactTimeText: TextView? = null
 
-    // 展开态视图
     private var expandedPanel: LinearLayout? = null
     private var expandedHeader: TextView? = null
     private var expandedBigText: TextView? = null
@@ -78,11 +76,11 @@ class EdgeDockOverlay(
     private val screenWidthPx get() = context.resources.displayMetrics.widthPixels
     private val screenHeightPx get() = context.resources.displayMetrics.heightPixels
 
-    private val compactWidthPx get() = dp(76)
+    private val compactWidthPx get() = dp(78)
     private val compactHeightPx get() = dp(34)
-    private val expandedWidthPx get() = dp(248)
-    private val expandedHeightRestingPx get() = dp(116)
-    private val expandedHeightOtherPx get() = dp(104)
+    private val expandedWidthPx get() = dp(254)
+    private val expandedHeightRestingPx get() = dp(118)
+    private val expandedHeightOtherPx get() = dp(106)
     private val expandedEdgeMarginPx get() = dp(12)
 
     private fun isDarkMode(settings: AppSettings): Boolean {
@@ -167,9 +165,7 @@ class EdgeDockOverlay(
             interpolator = DecelerateInterpolator(1.5f)
             addListener(object : AnimatorListenerAdapter() {
                 override fun onAnimationEnd(animation: Animator) {
-                    if (isHiding) {
-                        removeWindowImmediately()
-                    }
+                    if (isHiding) removeWindowImmediately()
                 }
             })
             start()
@@ -250,7 +246,6 @@ class EdgeDockOverlay(
             setPadding(dp(10), dp(6), dp(10), dp(6))
         }
 
-        // === 1. 贴边极简倒计时条 ===
         val cRow = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
@@ -263,9 +258,7 @@ class EdgeDockOverlay(
                 setColor(accentInt)
             }
         }
-        cRow.addView(dot, LinearLayout.LayoutParams(dp(6), dp(6)).apply {
-            marginEnd = dp(5)
-        })
+        cRow.addView(dot, LinearLayout.LayoutParams(dp(6), dp(6)).apply { marginEnd = dp(5) })
 
         val cTime = TextView(context).apply {
             setTextColor(accentInt)
@@ -276,7 +269,6 @@ class EdgeDockOverlay(
         cRow.addView(cTime, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT))
         container.addView(cRow, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
 
-        // === 2. 展开态信息卡 ===
         val expPanel = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
@@ -297,7 +289,7 @@ class EdgeDockOverlay(
 
         val expBig = TextView(context).apply {
             setTextColor(if (dark) Color.parseColor("#FFFFFF") else Color.parseColor("#0F172A"))
-            textSize = 28f
+            textSize = 27f
             setTypeface(Typeface.MONOSPACE, Typeface.BOLD)
             gravity = Gravity.CENTER
             setPadding(0, dp(2), 0, dp(4))
@@ -317,19 +309,17 @@ class EdgeDockOverlay(
             setTextColor(Color.parseColor("#64748B"))
             textSize = 10.5f
             gravity = Gravity.CENTER
-            text = "轻点进入主页 · 点外部收起"
+            text = "轻点进入摸鱼练 · 点外部收起"
         }
         expPanel.addView(expSub, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
 
         container.addView(expPanel, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
-
         frame.addView(container, FrameLayout.LayoutParams(initW, initH, Gravity.CENTER))
 
         val initY = (screenHeightPx * state.settings.edgeDockYFraction)
             .toInt()
             .coerceIn(dp(64), screenHeightPx - dp(160))
 
-        // 核心修复：右侧贴边时直接用 Gravity.END 锚定右边缘，展开/收缩宽度变化时绝对不抽动！
         val params = WindowManager.LayoutParams(
             WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.WRAP_CONTENT,
@@ -346,7 +336,6 @@ class EdgeDockOverlay(
             y = initY
         }
 
-        // 点击外部区域 -> 平滑缩回贴边小条
         frame.setOnTouchListener { _, event ->
             if (event.action == MotionEvent.ACTION_OUTSIDE && isExpanded) {
                 animateMorph(expand = false, isResting = WorkoutStore.state.value.phase == TimerPhase.RESTING)
@@ -356,7 +345,6 @@ class EdgeDockOverlay(
             }
         }
 
-        // 拖动贴边 + 点击交互
         var downRawX = 0f
         var downRawY = 0f
         var startLeftX = 0
@@ -370,11 +358,7 @@ class EdgeDockOverlay(
                     downRawX = event.rawX
                     downRawY = event.rawY
                     val currentWindowW = frame.width.coerceAtLeast(container.layoutParams.width + dp(8))
-                    startLeftX = if (dockRight) {
-                        screenWidthPx - currentWindowW - params.x
-                    } else {
-                        params.x
-                    }
+                    startLeftX = if (dockRight) screenWidthPx - currentWindowW - params.x else params.x
                     startY = params.y
                     isDragging = false
                     true
@@ -385,7 +369,6 @@ class EdgeDockOverlay(
                     if (abs(dx) > dp(6) || abs(dy) > dp(6)) {
                         if (!isDragging) {
                             isDragging = true
-                            // 拖动期间临时切回 Gravity.START 方便自由跟手移动
                             params.gravity = Gravity.TOP or Gravity.START
                         }
                         val currentWindowW = frame.width.coerceAtLeast(container.layoutParams.width + dp(8))
@@ -443,11 +426,7 @@ class EdgeDockOverlay(
         val params = layoutParams ?: return
         val margin = if (isExpanded) expandedEdgeMarginPx else 0
         val startX = params.x
-        val targetLeftX = if (dockRight) {
-            (screenWidthPx - windowW - margin).coerceAtLeast(0)
-        } else {
-            margin
-        }
+        val targetLeftX = if (dockRight) (screenWidthPx - windowW - margin).coerceAtLeast(0) else margin
 
         applyCornerRadii(isExpanded, dockRight)
         snapAnimator?.cancel()
@@ -460,7 +439,6 @@ class EdgeDockOverlay(
             }
             addListener(object : AnimatorListenerAdapter() {
                 override fun onAnimationEnd(animation: Animator) {
-                    // 吸附结束后锁定对应侧的 Gravity（START 或 END），确保后续展开动画左右对称丝滑
                     params.gravity = Gravity.TOP or (if (dockRight) Gravity.END else Gravity.START)
                     params.x = margin
                     safeUpdateWindowLayout()
@@ -473,6 +451,8 @@ class EdgeDockOverlay(
     private fun renderState(state: WorkoutState) {
         val dark = isDarkMode(state.settings)
         val accentInt = effectiveAccentColor(state.settings, dark)
+        val warmupAmber = Color.parseColor("#F59E0B")
+        val activeTint = if (state.isCurrentSetWarmup) warmupAmber else accentInt
         val bgColor = if (dark) Color.parseColor("#EE10141C") else Color.parseColor("#F5FFFFFF")
         val titleTextColor = if (dark) Color.parseColor("#CBD5E1") else Color.parseColor("#334155")
         val bigTextColor = if (dark) Color.parseColor("#FFFFFF") else Color.parseColor("#0F172A")
@@ -481,12 +461,17 @@ class EdgeDockOverlay(
 
         cardBg?.setColor(bgColor)
         progressBg?.setColor(trackColor)
-        progressFg?.setColor(accentInt)
+        progressFg?.setColor(activeTint)
         expandedHeader?.setTextColor(titleTextColor)
 
         val ex = state.currentExercise
-        val exName = ex?.name ?: "健身训练"
-        val setText = if (ex != null) "第 ${state.currentSet}/${ex.totalSets} 组" else ""
+        val exName = ex?.name ?: "摸鱼练"
+        val stageTag = if (state.isCurrentSetWarmup) {
+            "热身 ${state.currentSet}/${ex?.totalWarmupSets ?: 1}"
+        } else {
+            "正式 ${state.currentSet}/${ex?.totalSets ?: 4}"
+        }
+        val weightRepHint = ex?.currentActiveSetEntry?.shortSummary() ?: ""
         val isAlert = state.phase == TimerPhase.ALERTING
 
         if (isAlert && lastPhase != TimerPhase.ALERTING && !isExpanded) {
@@ -494,8 +479,8 @@ class EdgeDockOverlay(
         }
 
         val strokeColor = when {
-            isAlert -> accentInt
-            !isExpanded -> accentInt
+            isAlert -> activeTint
+            !isExpanded -> activeTint
             else -> defaultStroke
         }
         cardBg?.setStroke(dp(if (isAlert) 2 else 1), strokeColor)
@@ -503,16 +488,20 @@ class EdgeDockOverlay(
         when (state.phase) {
             TimerPhase.RESTING -> {
                 stopAlertPulse()
-                (statusDot?.background as? GradientDrawable)?.setColor(accentInt)
-                compactTimeText?.setTextColor(accentInt)
+                (statusDot?.background as? GradientDrawable)?.setColor(activeTint)
+                compactTimeText?.setTextColor(activeTint)
                 compactTimeText?.text = formatCountdown(state.remainingMs)
 
-                expandedHeader?.text = "$exName · $setText"
+                expandedHeader?.text = "$exName · $stageTag"
                 expandedBigText?.setTextColor(bigTextColor)
                 expandedBigText?.text = formatCountdown(state.remainingMs)
                 progressBar?.visibility = View.VISIBLE
                 progressBar?.progress = (state.restProgressFraction * 100).toInt().coerceIn(0, 100)
-                expandedSubText?.text = "组间歇中 · 轻点进主页 / 点外部收起"
+                expandedSubText?.text = if (state.isCurrentSetWarmup) {
+                    "热身间歇 · 轻点进主页 / 点外部收起"
+                } else {
+                    "组间歇 · 轻点进主页 / 点外部收起"
+                }
             }
 
             TimerPhase.ALERTING -> {
@@ -522,26 +511,27 @@ class EdgeDockOverlay(
                 compactTimeText?.text = "00:00"
 
                 expandedHeader?.text = "$exName · 准备下一组"
-                expandedBigText?.setTextColor(accentInt)
+                expandedBigText?.setTextColor(activeTint)
                 expandedBigText?.text = "休息结束"
                 progressBar?.visibility = View.GONE
                 expandedSubText?.text = "轻点进入主页 · 点外部收起"
 
-                if (lastPhase != TimerPhase.ALERTING) {
-                    startAlertPulse()
-                }
+                if (lastPhase != TimerPhase.ALERTING) startAlertPulse()
             }
 
             TimerPhase.WORKING -> {
                 stopAlertPulse()
-                // 缩小态颜色完全跟随软件设置的主题配色！
-                (statusDot?.background as? GradientDrawable)?.setColor(accentInt)
-                compactTimeText?.setTextColor(accentInt)
-                compactTimeText?.text = if (ex != null) "${state.currentSet}/${ex.totalSets}" else "训练"
+                (statusDot?.background as? GradientDrawable)?.setColor(activeTint)
+                compactTimeText?.setTextColor(activeTint)
+                compactTimeText?.text = if (state.isCurrentSetWarmup) {
+                    "热${state.currentSet}/${ex?.totalWarmupSets ?: 1}"
+                } else {
+                    "${state.currentSet}/${ex?.totalSets ?: 4}"
+                }
 
-                expandedHeader?.text = "$exName · ${ex?.muscleGroup?.label ?: ""}"
-                expandedBigText?.setTextColor(accentInt)
-                expandedBigText?.text = "第 ${state.currentSet} 组"
+                expandedHeader?.text = "$exName · $weightRepHint"
+                expandedBigText?.setTextColor(activeTint)
+                expandedBigText?.text = stageTag
                 progressBar?.visibility = View.GONE
                 expandedSubText?.text = "训练中 · 轻点进主页 / 点外部收起"
             }
@@ -564,7 +554,6 @@ class EdgeDockOverlay(
         morphAnimator?.cancel()
         snapAnimator?.cancel()
 
-        // 确保锚定在对应侧边（左=START，右=END），彻底消除右侧抽动
         params.gravity = Gravity.TOP or (if (dockRight) Gravity.END else Gravity.START)
 
         val startW = container.layoutParams.width

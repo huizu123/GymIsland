@@ -62,9 +62,9 @@ fun PlanScreen(
     val today = LocalDate.now()
     var currentMonth by remember { mutableStateOf(YearMonth.from(today)) }
     var selectedDate by remember { mutableStateOf(today) }
-    var showAddExerciseDialog by remember { mutableStateOf(false) }
+    var showExerciseEditor by remember { mutableStateOf(false) }
+    var editingPlanExercise by remember { mutableStateOf<ExerciseItem?>(null) }
 
-    // 自定义快捷模板编辑状态
     var manageTemplatesMode by remember { mutableStateOf(false) }
     var editingTemplate by remember { mutableStateOf<WorkoutTemplate?>(null) }
     var showTemplateDialog by remember { mutableStateOf(false) }
@@ -81,7 +81,6 @@ fun PlanScreen(
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        // 顶栏
         item {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -95,7 +94,6 @@ fun PlanScreen(
             }
         }
 
-        // 与负荷页统一的月历
         item {
             WorkoutMonthCalendar(
                 yearMonth = currentMonth,
@@ -107,7 +105,6 @@ fun PlanScreen(
             )
         }
 
-        // 选中日期排期编辑卡片
         item {
             Card(
                 colors = CardDefaults.cardColors(containerColor = colors.surface),
@@ -173,7 +170,7 @@ fun PlanScreen(
                                                 title = "",
                                                 focus = if (focusGroup == MuscleGroup.REST) MuscleGroup.CHEST else focusGroup,
                                                 exercises = planExercises.map {
-                                                    it.copy(id = UUID.randomUUID().toString(), completedSets = 0)
+                                                    it.copy(id = UUID.randomUUID().toString(), completedWarmupSets = 0, completedSets = 0)
                                                 }
                                             )
                                             showTemplateDialog = true
@@ -197,7 +194,7 @@ fun PlanScreen(
                                                 showTemplateDialog = true
                                             } else {
                                                 val fresh = tpl.exercises.map {
-                                                    it.copy(id = UUID.randomUUID().toString(), completedSets = 0)
+                                                    it.copy(id = UUID.randomUUID().toString(), completedWarmupSets = 0, completedSets = 0)
                                                 }
                                                 WorkoutStore.saveDayPlan(selectedKey, tpl.focus, fresh)
                                             }
@@ -208,19 +205,14 @@ fun PlanScreen(
                                 ) {
                                     Text(tpl.title, color = gc, fontSize = 12.5f.sp, fontWeight = FontWeight.SemiBold)
                                     if (manageTemplatesMode) {
-                                        Icon(
-                                            imageVector = Icons.Default.Edit,
-                                            contentDescription = "编辑",
-                                            tint = gc,
-                                            modifier = Modifier.size(13.dp)
-                                        )
+                                        Icon(Icons.Default.Edit, contentDescription = "编辑", tint = gc, modifier = Modifier.size(13.dp))
                                     }
                                 }
                             }
                         }
                     }
 
-                    // 2. 训练部位选择
+                    // 2. 主练部位选择
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text("主练部位", color = colors.textSecondary, fontSize = 12.sp)
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -260,7 +252,10 @@ fun PlanScreen(
                             fontSize = 14.sp,
                             fontWeight = FontWeight.SemiBold
                         )
-                        TextButton(onClick = { showAddExerciseDialog = true }) {
+                        TextButton(onClick = {
+                            editingPlanExercise = null
+                            showExerciseEditor = true
+                        }) {
                             Icon(Icons.Default.Add, contentDescription = null, tint = colors.accent, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(3.dp))
                             Text("添加动作", color = colors.accent, fontSize = 12.5f.sp, fontWeight = FontWeight.SemiBold)
@@ -282,6 +277,10 @@ fun PlanScreen(
                                         .fillMaxWidth()
                                         .clip(RoundedCornerShape(12.dp))
                                         .background(colors.surfaceElevated)
+                                        .clickable {
+                                            editingPlanExercise = ex
+                                            showExerciseEditor = true
+                                        }
                                         .padding(horizontal = 12.dp, vertical = 10.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.SpaceBetween
@@ -301,28 +300,34 @@ fun PlanScreen(
                                         }
                                         Column {
                                             Text(ex.name, color = colors.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.Medium)
-                                            Text(
-                                                "${ex.totalSets} 组 · 间歇 ${ex.restSeconds}s",
-                                                color = colors.textSecondary,
-                                                fontSize = 11.5f.sp,
-                                                fontFamily = FontFamily.Monospace
-                                            )
+                                            val desc = buildString {
+                                                if (ex.totalWarmupSets > 0) append("热${ex.totalWarmupSets}组(${ex.warmupRestSeconds}s) · ")
+                                                append("正${ex.totalSets}组(${ex.restSeconds}s)")
+                                                ex.workingSets.firstOrNull()?.let { append(" · ${it.shortSummary()}") }
+                                            }
+                                            Text(desc, color = colors.textSecondary, fontSize = 11.sp, fontFamily = FontFamily.Monospace)
                                         }
                                     }
 
-                                    IconButton(
-                                        onClick = {
-                                            val updated = planExercises.filterNot { it.id == ex.id }
-                                            WorkoutStore.saveDayPlan(selectedKey, focusGroup, updated)
-                                        },
-                                        modifier = Modifier.size(30.dp)
-                                    ) {
-                                        Icon(
-                                            Icons.Default.Delete,
-                                            contentDescription = "删除",
-                                            tint = colors.textSecondary,
-                                            modifier = Modifier.size(17.dp)
-                                        )
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        IconButton(
+                                            onClick = {
+                                                editingPlanExercise = ex
+                                                showExerciseEditor = true
+                                            },
+                                            modifier = Modifier.size(28.dp)
+                                        ) {
+                                            Icon(Icons.Default.Edit, contentDescription = "编辑", tint = colors.textSecondary, modifier = Modifier.size(16.dp))
+                                        }
+                                        IconButton(
+                                            onClick = {
+                                                val updated = planExercises.filterNot { it.id == ex.id }
+                                                WorkoutStore.saveDayPlan(selectedKey, focusGroup, updated)
+                                            },
+                                            modifier = Modifier.size(28.dp)
+                                        ) {
+                                            Icon(Icons.Default.Delete, contentDescription = "删除", tint = colors.textSecondary, modifier = Modifier.size(16.dp))
+                                        }
                                     }
                                 }
                             }
@@ -359,20 +364,24 @@ fun PlanScreen(
         item { Spacer(Modifier.height(16.dp)) }
     }
 
-    if (showAddExerciseDialog) {
-        AddExerciseDialog(
+    if (showExerciseEditor) {
+        ExerciseEditorDialog(
+            initial = editingPlanExercise,
             defaultGroup = if (focusGroup == MuscleGroup.REST) MuscleGroup.CHEST else focusGroup,
-            onDismiss = { showAddExerciseDialog = false },
-            onConfirm = { name, group, sets, rest ->
-                val newItem = ExerciseItem(
-                    name = name.trim().ifEmpty { "自定义动作" },
-                    muscleGroup = group,
-                    totalSets = sets.coerceIn(1, 20),
-                    restSeconds = rest.coerceIn(10, 600)
-                )
-                val targetFocus = if (currentPlan == null || focusGroup == MuscleGroup.REST) group else focusGroup
-                WorkoutStore.saveDayPlan(selectedKey, targetFocus, planExercises + newItem)
-                showAddExerciseDialog = false
+            onDismiss = {
+                showExerciseEditor = false
+                editingPlanExercise = null
+            },
+            onConfirm = { saved ->
+                val targetFocus = if (currentPlan == null || focusGroup == MuscleGroup.REST) saved.muscleGroup else focusGroup
+                val updatedList = if (editingPlanExercise == null) {
+                    planExercises + saved
+                } else {
+                    planExercises.map { if (it.id == saved.id) saved else it }
+                }
+                WorkoutStore.saveDayPlan(selectedKey, targetFocus, updatedList)
+                showExerciseEditor = false
+                editingPlanExercise = null
             }
         )
     }
@@ -415,6 +424,7 @@ private fun TemplateEditorDialog(
     var focus by remember { mutableStateOf(initial.focus) }
     var exercises by remember { mutableStateOf(initial.exercises) }
     var showAddEx by remember { mutableStateOf(false) }
+    var editingEx by remember { mutableStateOf<ExerciseItem?>(null) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -467,7 +477,10 @@ private fun TemplateEditorDialog(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text("包含动作（${exercises.size} 项）", color = colors.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                    TextButton(onClick = { showAddEx = true }) {
+                    TextButton(onClick = {
+                        editingEx = null
+                        showAddEx = true
+                    }) {
                         Text("+ 加动作", color = colors.accent, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                     }
                 }
@@ -482,12 +495,16 @@ private fun TemplateEditorDialog(
                                     .fillMaxWidth()
                                     .clip(RoundedCornerShape(10.dp))
                                     .background(colors.surfaceElevated)
+                                    .clickable {
+                                        editingEx = ex
+                                        showAddEx = true
+                                    }
                                     .padding(horizontal = 10.dp, vertical = 6.dp),
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Text(
-                                    "${ex.name} · ${ex.totalSets}组/${ex.restSeconds}s",
+                                    text = "${ex.name} · " + (if (ex.totalWarmupSets > 0) "热${ex.totalWarmupSets}+" else "") + "正${ex.totalSets}组",
                                     color = colors.textPrimary,
                                     fontSize = 12.5f.sp,
                                     modifier = Modifier.weight(1f)
@@ -508,13 +525,7 @@ private fun TemplateEditorDialog(
             Button(
                 onClick = {
                     val cleanTitle = title.trim().ifEmpty { "${focus.label}模板" }
-                    onSave(
-                        initial.copy(
-                            title = cleanTitle,
-                            focus = focus,
-                            exercises = exercises
-                        )
-                    )
+                    onSave(initial.copy(title = cleanTitle, focus = focus, exercises = exercises))
                 },
                 colors = ButtonDefaults.buttonColors(containerColor = colors.accent, contentColor = colors.onAccent)
             ) {
@@ -529,17 +540,21 @@ private fun TemplateEditorDialog(
     )
 
     if (showAddEx) {
-        AddExerciseDialog(
+        ExerciseEditorDialog(
+            initial = editingEx,
             defaultGroup = focus,
-            onDismiss = { showAddEx = false },
-            onConfirm = { name, group, sets, rest ->
-                exercises = exercises + ExerciseItem(
-                    name = name.trim().ifEmpty { "自定义动作" },
-                    muscleGroup = group,
-                    totalSets = sets.coerceIn(1, 20),
-                    restSeconds = rest.coerceIn(10, 600)
-                )
+            onDismiss = {
                 showAddEx = false
+                editingEx = null
+            },
+            onConfirm = { saved ->
+                exercises = if (editingEx == null) {
+                    exercises + saved
+                } else {
+                    exercises.map { if (it.id == saved.id) saved else it }
+                }
+                showAddEx = false
+                editingEx = null
             }
         )
     }
